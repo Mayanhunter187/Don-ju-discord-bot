@@ -4,7 +4,7 @@ discord.py[voice]==2.7.1
 davey==0.1.7
 python-dotenv==1.2.4
 # [default] adds yt-dlp-ejs, which solves YouTube's JS challenges locally with Node.js
-yt-dlp[default]==2026.8.19
+yt-dlp[default]==2026.12.6
 prometheus-client==0.26.0
 # S3 client for the shared song store (Garage in the cluster)
 boto3==1.43.114
@@ -36,4 +36,4 @@ typing_extensions==4.16.0
 urllib3==2.8.0
 websockets==17.2
 yarl==1.25.1
-yt-dlp-ejs==0.8.0
+yt-dlp-ejs==0.9.0
