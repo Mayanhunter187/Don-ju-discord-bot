@@ -1,8 +1,9 @@
 # Two replicas on different nodes. Only the one holding the don-ju-leader Lease
-# connects to Discord; the other waits as a hot standby. On a rollout or drain
-# the leader saves the queue, releases the lease, and the standby resumes
-# playback within a couple of seconds. If the leader's node dies, the standby
-# takes over once the lease expires (30s).
+# plays; the other waits as a hot standby. On a rollout or drain the leader keeps
+# playing until the standby has connected to Discord and fetched the song, then
+# they swap with a short gap (see leader.py). A new version checks itself before
+# it becomes ready, so a broken one stops the rollout while the old one plays.
+# If the leader's node dies, the standby takes over once the lease expires (30s).
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
@@ -13,6 +14,8 @@ spec:
   serviceName: discord-music-bot
   replicas: 2
   podManagementPolicy: Parallel
+  # A new pod has to stay ready this long before the next one is replaced
+  minReadySeconds: 10
   selector:
     matchLabels:
       app: discord-music-bot
@@ -22,7 +25,8 @@ spec:
         app: discord-music-bot
     spec:
       serviceAccountName: discord-music-bot
-      terminationGracePeriodSeconds: 30
+      # HANDOVER_TIMEOUT in leader.py, plus time to shut down
+      terminationGracePeriodSeconds: 45
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001

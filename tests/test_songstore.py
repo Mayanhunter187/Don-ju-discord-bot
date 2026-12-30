@@ -22,7 +22,7 @@ class FakeS3:
 
     def _now(self):
         self.clock += 1
-        return datetime.datetime.fromtimestamp(self.clock, datetime.timezone.utc)
+        return datetime.datetime.fromtimestamp(self.clock, datetime.UTC)
 
     def put(self, key, data):
         self.objects[key] = (data, self._now())
@@ -162,6 +162,7 @@ def test_fetch_song_prefers_local_then_store_then_download(songs, monkeypatch):
     store = songstore.SongStore(s3, 'bk', 10**9)
     (songs / 'a.webm').write_bytes(b'local')
     music_cog = cog(store)
+    music_cog.fetch_locks = {}
 
     async def go():
         origins = [await music_cog.fetch_song({'id': v, 'ext': 'webm', 'title': v}) for v in 'abc']

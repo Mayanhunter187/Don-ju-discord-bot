@@ -1,9 +1,11 @@
 import asyncio
 import os
 import types
+import weakref
 
 import pytest
 
+import youtube
 from cogs import music
 
 
@@ -59,4 +61,435 @@ def test_trim_song_keeps_only_resume_fields():
 
 def test_music_cog_commands():
     names = {command.name for command in music.Music.__cog_app_commands__}
-    assert names == {'play', 'skip', 'stop', 'queue', 'cache', 'playing'}
+    assert names == {'play', 'radio', 'remove', 'skip', 'stop', 'queue', 'cache', 'playing'}
+
+
+def test_search_results_keep_youtube_order_with_cached_first():
+    results = [{'title': t, 'is_cached': cached} for t, cached in
+               [('Zebra', False), ('Apple', False), ('Mango', True), ('Banana', True)]]
+    assert [r['title'] for r in music.cached_first(results)] == ['Mango', 'Banana', 'Zebra', 'Apple']
+
+
+def test_fmt_duration():
+    assert [music.fmt_duration(s) for s in (None, 0, 61, 599.6)] == ['?', '0:00', '1:01', '9:59']
+
+
+def test_shorten():
+    assert music.shorten('abcdef', 6) == 'abcdef'
+    assert music.shorten('abcdefg', 6) == 'abc...'
+
+
+def test_check_length_refuses_songs_over_ten_minutes():
+    music.check_length({'duration': 600})
+    music.check_length({})
+    with pytest.raises(ValueError, match='10m 01s'):
+        music.check_length({'duration': 601})
+
+
+def test_cached_audio_and_read_info(songs):
+    add_song(songs, 'a', 1000, 1000)
+    (songs / 'b.webm.part').write_bytes(b'x' * 10)
+    (songs / 'c.info.json').write_text('not json')
+    assert music.cached_audio() == [('a', 'a.webm', 1000)]
+    assert music.read_info('a') == {}
+    assert music.read_info('c') is None
+    assert music.read_info('missing') is None
+
+
+@pytest.mark.parametrize('url, expected', [
+    ('https://www.youtube.com/playlist?list=PL123', True),
+    ('https://music.youtube.com/playlist?list=PL123&si=x', True),
+    ('https://youtube.com/playlist/?list=PL123', True),
+    ('https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123', False),
+    ('https://www.youtube.com/playlist', False),
+    ('https://notyoutube.com/playlist?list=PL123', False),
+    ('https://[bad/playlist?list=PL123', False),
+    ('some search', False),
+])
+def test_is_playlist_url(url, expected):
+    assert music.is_playlist_url(url) is expected
+
+
+def entry(video_id, duration=200):
+    return {'id': video_id, 'title': f'Song {video_id}', 'duration': duration}
+
+
+def test_playlist_songs_skips_what_cannot_be_played():
+    songs, skipped = music.playlist_songs([entry('a'), entry('long', 601), entry('private', None), entry('b', 600)])
+    assert [song['id'] for song in songs] == ['a', 'b']
+    assert skipped == 2
+    assert songs[0]['webpage_url'] == 'https://www.youtube.com/watch?v=a'
+
+
+def test_playlist_songs_stops_at_the_limit():
+    songs, skipped = music.playlist_songs([entry(str(i)) for i in range(40)])
+    assert len(songs) == music.PLAYLIST_MAX_SONGS
+    assert skipped == 0
+
+
+def test_playlists_are_read_without_the_cookies(monkeypatch, tmp_path):
+    cookies = tmp_path / 'cookies.txt'
+    cookies.write_text('# Netscape HTTP Cookie File')
+    monkeypatch.setattr(youtube, 'COOKIES_FILE', str(cookies))
+    used = {}
+
+    class FakeYDL:
+        def __init__(self, opts):
+            used.update(opts)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def extract_info(self, url, download):
+            return {'entries': [entry('a'), None]}
+
+        def sanitize_info(self, info):
+            return info
+
+    monkeypatch.setattr(youtube.yt_dlp, 'YoutubeDL', FakeYDL)
+    assert youtube.playlist('url')['entries'] == [entry('a')]
+    assert 'cookiefile' not in used
+
+
+def full_cog(**kwargs):
+    music_cog = cog(**kwargs)
+    music_cog.song_store = None
+    music_cog.fetch_locks = weakref.WeakValueDictionary()
+    music_cog.prefetch_tasks = set()
+    music_cog.save_state = lambda: None
+    return music_cog
+
+
+async def test_a_playlist_song_is_looked_up_once_and_keeps_its_requester(songs, monkeypatch):
+    calls = []
+
+    async def song_info(url):
+        calls.append(('info', url))
+        await asyncio.sleep(0)
+        return {'id': 'a', 'ext': 'webm', 'title': 'Full', 'duration': 200, 'requested_by': 'other'}
+
+    async def download(info):
+        calls.append(('download', info['id']))
+        await asyncio.sleep(0)
+        add_song(songs, 'a', 10, 1000)
+
+    monkeypatch.setattr(music, 'song_info', song_info)
+    monkeypatch.setattr(music, 'download', download)
+    song = {'id': 'a', 'title': 'Short', 'webpage_url': 'url', 'requested_by': 'me'}
+    music_cog = full_cog()
+    # The prefetch and the player asking at the same time
+    assert await asyncio.gather(music_cog.fetch_song(song), music_cog.fetch_song(song)) == ['download', 'cache']
+    assert calls == [('info', 'url'), ('download', 'a')]
+    assert song['requested_by'] == 'me'
+    assert song['title'] == 'Full'
+
+
+async def test_a_too_long_song_is_not_downloaded(songs, monkeypatch):
+    async def song_info(url):
+        return {'id': 'a', 'ext': 'webm', 'duration': 601}
+
+    async def download(info):
+        raise AssertionError('downloaded')
+
+    monkeypatch.setattr(music, 'song_info', song_info)
+    monkeypatch.setattr(music, 'download', download)
+    with pytest.raises(ValueError, match='Too Long'):
+        await full_cog().fetch_song({'id': 'a', 'webpage_url': 'url'})
+
+
+class FakeInteraction:
+    def __init__(self):
+        self.guild = types.SimpleNamespace(id=1)
+        self.user = types.SimpleNamespace(name='me', mention='@me')
+        self.channel = types.SimpleNamespace(send=self.send)
+        self.sent = []
+        self.status = None
+
+    async def send(self, embed):
+        self.sent.append(embed)
+
+    async def edit_original_response(self, content, **kwargs):
+        self.status = content
+
+    async def delete_original_response(self):
+        self.status = None
+
+
+async def test_queue_playlist_adds_songs_in_order_and_prefetches_only_the_next(monkeypatch):
+    async def playlist_info(url):
+        return {'title': 'Mix', 'webpage_url': url, 'playlist_count': 100,
+                'entries': [entry('a'), entry('b'), entry('long', 900), entry('c')]}
+
+    monkeypatch.setattr(music, 'playlist_info', playlist_info)
+    music_cog = full_cog(playing=object())
+    prefetched = []
+
+    async def prefetch(song):
+        prefetched.append(song['id'])
+
+    music_cog.prefetch = prefetch
+    interaction = FakeInteraction()
+    await music_cog.queue_playlist(interaction, 'https://www.youtube.com/playlist?list=PL1')
+    await asyncio.sleep(0)
+    queued = list(music_cog.players[1].queue._queue)
+    assert [song['id'] for song in queued] == ['a', 'b', 'c']
+    assert {song['requested_by'] for song in queued} == {'me'}
+    assert prefetched == ['a']
+    assert interaction.sent[0].fields[0].value == '3 of 100'
+    assert interaction.sent[0].footer.text == 'Skipped 1 unavailable or over 10 minutes'
+    assert interaction.status is None
+
+
+async def test_queue_playlist_says_when_it_cannot_be_read(monkeypatch):
+    async def playlist_info(url):
+        raise RuntimeError('private')
+
+    monkeypatch.setattr(music, 'playlist_info', playlist_info)
+    music_cog = full_cog()
+    interaction = FakeInteraction()
+    await music_cog.queue_playlist(interaction, 'url')
+    assert music_cog.players[1].queue.empty()
+    assert "Couldn't read that playlist" in interaction.status
+
+
+@pytest.mark.parametrize('url, expected', [
+    ('https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=5', 'dQw4w9WgXcQ'),
+    ('https://music.youtube.com/watch?v=dQw4w9WgXcQ', 'dQw4w9WgXcQ'),
+    ('https://youtu.be/dQw4w9WgXcQ?si=x', 'dQw4w9WgXcQ'),
+    ('https://www.youtube.com/shorts/dQw4w9WgXcQ', 'dQw4w9WgXcQ'),
+    ('https://www.youtube.com/watch?v=short', None),
+    ('https://www.youtube.com/playlist?list=PL123', None),
+    ('https://example.com/watch?v=dQw4w9WgXcQ', None),
+])
+def test_youtube_video_id(url, expected):
+    assert music.youtube_video_id(url) == expected
+
+
+async def run_radio(monkeypatch, search, entries):
+    read = []
+
+    async def playlist_info(url):
+        read.append(url)
+        return {'title': 'Mix', 'entries': entries}
+
+    async def extract_info(query, **kwargs):
+        assert query == 'ytsearch1:some song'
+        return {'entries': [{'id': 'dQw4w9WgXcQ'}]}
+
+    monkeypatch.setattr(music, 'playlist_info', playlist_info)
+    monkeypatch.setattr(music, 'extract_info', extract_info)
+    music_cog = full_cog()
+    interaction = FakeInteraction()
+    await music_cog.queue_radio(interaction, search)
+    return read, [song['id'] for song in music_cog.players[1].queue._queue], interaction
+
+
+@pytest.mark.parametrize('search', ['some song', 'https://youtu.be/dQw4w9WgXcQ'])
+async def test_radio_queues_the_song_and_its_mix(monkeypatch, search):
+    read, queued, interaction = await run_radio(monkeypatch, search, [entry('dQw4w9WgXcQ'), entry('b'), entry('c')])
+    assert read == ['https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=RDdQw4w9WgXcQ']
+    assert queued == ['dQw4w9WgXcQ', 'b', 'c']
+    assert 'Song dQw4w9WgXcQ' in interaction.sent[0].description
+    assert interaction.status is None
+
+
+@pytest.mark.parametrize('search, entries, message', [
+    ('some song', [entry('dQw4w9WgXcQ')], 'no similar songs'),
+    ('some song', [], 'no similar songs'),
+    ('https://example.com/x', [entry('b')], "isn't a link"),
+])
+async def test_radio_says_why_it_queued_nothing(monkeypatch, search, entries, message):
+    _, queued, interaction = await run_radio(monkeypatch, search, entries)
+    assert queued == []
+    assert message in interaction.status
+
+
+async def test_youtube_calls_run_in_their_own_process(monkeypatch, tmp_path):
+    fake = tmp_path / 'fake.py'
+    monkeypatch.setattr(music.youtube, '__file__', str(fake))
+
+    fake.write_text("import json, sys; print(json.dumps({'result': json.load(sys.stdin)}))")
+    assert await music._run_youtube('extract', 'é', {'download': False}) == ['extract', 'é', {'download': False}]
+
+    fake.write_text("print('{\"error\": \"Private video\"}')")
+    with pytest.raises(RuntimeError, match='Private video'):
+        await music._run_youtube('extract')
+
+    fake.write_text("import sys; sys.exit(9)")
+    with pytest.raises(RuntimeError, match='exit code 9'):
+        await music._run_youtube('extract')
+
+    fake.write_text("import time; time.sleep(60)")
+    monkeypatch.setattr(music, 'YTDL_TIMEOUT', 0.2)
+    with pytest.raises(RuntimeError, match='too long'):
+        await music._run_youtube('extract')
+
+
+async def test_youtube_reports_errors_as_json():
+    # A call that doesn't exist fails without reaching YouTube
+    with pytest.raises(RuntimeError, match='nope'):
+        await music._run_youtube('nope')
+
+
+def grouped(video_id, group):
+    return {'id': video_id, 'title': f'Song {video_id}', 'duration': 60, 'group': group, 'group_name': f'📻 {group}'}
+
+
+def queue_with(music_cog, songs):
+    player = music_cog.players[1]
+    for song in songs:
+        player.queue.put_nowait(song)
+    return player
+
+
+def test_queue_items_treat_a_group_as_one():
+    songs = [entry('a'), grouped('b', 'g1'), grouped('c', 'g1'), grouped('d', 'g2'), entry('e')]
+    items = music.queue_items(songs)
+    assert [[song['id'] for song in item] for item in items] == [['a'], ['b', 'c'], ['d'], ['e']]
+    assert [music.item_title(item) for item in items] == ['Song a', '📻 g1 (2 songs)', '📻 g2 (1 song)', 'Song e']
+    assert music.find_item(items, 'group:g1') is items[1]
+    assert music.find_item(items, 'song:e') is items[3]
+    assert music.find_item(items, '2') is items[1]
+    assert [music.find_item(items, bad) for bad in ('0', '5', 'x', '')] == [None] * 4
+
+
+def test_group_survives_being_saved():
+    assert music.trim_song(grouped('a', 'g'))['group'] == 'g'
+
+
+class FakeResponse:
+    def __init__(self):
+        self.embed = self.content = None
+
+    async def send_message(self, content=None, embed=None, ephemeral=False):
+        self.content, self.embed = content, embed
+
+
+async def run_remove(songs, item, playing=None):
+    music_cog = full_cog(playing=playing and types.SimpleNamespace(data=playing))
+    prefetched = []
+
+    async def prefetch(song):
+        prefetched.append(song['id'])
+
+    music_cog.prefetch = prefetch
+    player = queue_with(music_cog, songs)
+    stops = []
+    interaction = FakeInteraction()
+    interaction.guild.voice_client = types.SimpleNamespace(stop=lambda: stops.append(1))
+    interaction.response = FakeResponse()
+    await music.Music.remove.callback(music_cog, interaction, item)
+    await asyncio.sleep(0)
+    return [song['id'] for song in player.queue._queue], len(stops), prefetched, interaction.response
+
+
+async def test_remove_a_group_takes_all_its_songs_and_leaves_the_playing_one():
+    songs = [grouped('b', 'g1'), grouped('c', 'g1'), entry('d')]
+    left, stops, prefetched, response = await run_remove(songs, 'group:g1', playing=entry('a'))
+    assert (left, stops, prefetched) == (['d'], 0, ['d'])
+    assert response.embed.description == '**📻 g1 (2 songs)**'
+
+
+async def test_remove_a_group_that_is_playing_skips_its_song_too():
+    left, stops, _, _ = await run_remove([grouped('b', 'g1'), entry('d')], '1', playing=grouped('a', 'g1'))
+    assert (left, stops) == (['d'], 1)
+
+
+async def test_remove_one_song_leaves_its_duplicate():
+    left, stops, _, _ = await run_remove([entry('a'), entry('b'), entry('a')], 'song:a')
+    assert (left, stops) == (['b', 'a'], 0)
+
+
+async def test_remove_something_that_is_gone():
+    left, stops, _, response = await run_remove([entry('a')], 'group:gone')
+    assert (left, stops) == (['a'], 0)
+    assert "isn't in the queue" in response.content
+
+
+async def test_remove_suggests_items_by_number_and_name():
+    music_cog = full_cog()
+    queue_with(music_cog, [entry('a'), grouped('b', 'g1'), grouped('c', 'g1')])
+    choices = await music_cog.remove_choices(FakeInteraction(), '')
+    assert [(c.name, c.value) for c in choices] == [('1. Song a', 'song:a'), ('2. 📻 g1 (2 songs)', 'group:g1')]
+    assert [c.value for c in await music_cog.remove_choices(FakeInteraction(), 'G1')] == ['group:g1']
+
+
+async def test_radio_songs_form_one_group(monkeypatch):
+    async def playlist_info(url):
+        return {'title': 'Mix', 'entries': [entry('dQw4w9WgXcQ'), entry('b'), entry('c')]}
+
+    monkeypatch.setattr(music, 'playlist_info', playlist_info)
+    music_cog = full_cog()
+    await music_cog.queue_radio(FakeInteraction(), 'https://youtu.be/dQw4w9WgXcQ')
+    items = music.queue_items(music_cog.players[1].queue._queue)
+    assert [music.item_title(item) for item in items] == ['📻 Song dQw4w9WgXcQ (3 songs)']
+
+
+class FakeStore:
+    kube = None
+
+    def __init__(self, state=None):
+        self.state = state or {}
+
+    def save(self, state):
+        self.state = state
+
+    async def load(self):
+        return self.state
+
+    async def flush(self):
+        pass
+
+
+async def test_shutdown_saves_the_position_then_leaves_voice(monkeypatch):
+    left = []
+
+    class VC:
+        channel = types.SimpleNamespace(id=7)
+
+        async def disconnect(self, force):
+            left.append(music_cog.store.state)
+
+    vc = VC()
+    music_cog = cog(queued=['b'], playing=types.SimpleNamespace(data=entry('a')))
+    music_cog.frozen = False
+    music_cog.store = FakeStore()
+    music_cog.bot = types.SimpleNamespace(voice_clients=[vc])
+    player = music_cog.players[1]
+    player.guild = types.SimpleNamespace(voice_client=vc)
+    player.channel = types.SimpleNamespace(id=8)
+    player.playback_start_time = music.time.time() - 42.3
+    player.task = asyncio.create_task(asyncio.sleep(60))
+    await music_cog.shutdown()
+    queue = left[0][1]['queue']
+    assert [song['id'] for song in queue] == ['a', 'b']
+    assert queue[0]['_resume_position'] == pytest.approx(42.3, abs=0.3)
+    await asyncio.sleep(0)
+    assert player.task.cancelled()
+    music_cog.save_state()  # frozen: the saved state is the new replica's now
+    assert music_cog.store.state is left[0]
+
+
+async def test_preload_gets_the_playing_song_and_the_next(monkeypatch):
+    music_cog = full_cog()
+    music_cog.store = FakeStore({'1': {'queue': [entry('a'), entry('b'), entry('c')]}})
+    fetched = []
+
+    async def fetch_song(song):
+        fetched.append(song['id'])
+
+    music_cog.fetch_song = fetch_song
+    await music_cog.preload()
+    assert fetched == ['a', 'b']
+
+
+async def test_only_the_active_replica_answers_commands():
+    import main
+    client = types.SimpleNamespace(active=asyncio.Event())
+    tree = types.SimpleNamespace(client=client)
+    assert not await main.CommandTree.interaction_check(tree, None)
+    client.active.set()
+    assert await main.CommandTree.interaction_check(tree, None)
