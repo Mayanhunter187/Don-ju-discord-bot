@@ -136,9 +136,16 @@ pytest
 `cookies.txt` is a Netscape-format cookie export from a logged-in YouTube
 session.
 
-## Voice command trial
+## Voice control
 
-`/listen` (test bot only, `VOICE_TRIAL=1`) listens to the person who runs it for
-5 minutes and shows them what it understood. It doesn't act on commands yet.
-Only that person's audio is decrypted (`hearing.py`), speech is turned into text
-in the pod (`speech.py`, faster-whisper `tiny.en`), and nothing is saved or logged.
+`/listen` turns voice control on for the person who runs it: they say "Don'Ju, skip",
+"Don'Ju, play" and a song, "Don'Ju, help" and so on, and it does what the slash
+command does. On for the test bot only (`VOICE_TRIAL=1`). Only the audio of people
+who turned it on is decrypted (`hearing.py`), speech becomes text in the pod
+(`speech.py`, faster-whisper `tiny.en`), `phrases.py` works out the command, and
+nothing said is saved or logged.
+
+## Icons
+
+`assets/icons` holds the bot's own icons. `style.py` uploads them to the bot's
+Discord application as emojis on startup, and falls back to plain emojis.

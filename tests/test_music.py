@@ -61,7 +61,7 @@ def test_trim_song_keeps_only_resume_fields():
 
 def test_music_cog_commands():
     names = {command.name for command in music.Music.__cog_app_commands__}
-    assert names == {'play', 'radio', 'remove', 'skip', 'stop', 'queue', 'cache', 'playing'}
+    assert names == {'play', 'radio', 'remove', 'skip', 'stop', 'queue', 'cache', 'stats', 'playing'}
 
 
 def test_search_results_keep_youtube_order_with_cached_first():
@@ -82,7 +82,7 @@ def test_shorten():
 def test_check_length_refuses_songs_over_ten_minutes():
     music.check_length({'duration': 600})
     music.check_length({})
-    with pytest.raises(ValueError, match='10m 01s'):
+    with pytest.raises(ValueError, match='10:01'):
         music.check_length({'duration': 601})
 
 
@@ -196,7 +196,7 @@ async def test_a_too_long_song_is_not_downloaded(songs, monkeypatch):
 
     monkeypatch.setattr(music, 'song_info', song_info)
     monkeypatch.setattr(music, 'download', download)
-    with pytest.raises(ValueError, match='Too Long'):
+    with pytest.raises(ValueError, match='too long'):
         await full_cog().fetch_song({'id': 'a', 'webpage_url': 'url'})
 
 
@@ -238,8 +238,8 @@ async def test_queue_playlist_adds_songs_in_order_and_prefetches_only_the_next(m
     assert [song['id'] for song in queued] == ['a', 'b', 'c']
     assert {song['requested_by'] for song in queued} == {'me'}
     assert prefetched == ['a']
-    assert interaction.sent[0].fields[0].value == '3 of 100'
-    assert interaction.sent[0].footer.text == 'Skipped 1 unavailable or over 10 minutes'
+    assert '3 of 100 songs added' in interaction.sent[0].description
+    assert 'Skipped 1 unavailable or over 10 minutes' in interaction.sent[0].description
     assert interaction.status is None
 
 
@@ -390,7 +390,7 @@ async def test_remove_a_group_takes_all_its_songs_and_leaves_the_playing_one():
     songs = [grouped('b', 'g1'), grouped('c', 'g1'), entry('d')]
     left, stops, prefetched, response = await run_remove(songs, 'group:g1', playing=entry('a'))
     assert (left, stops, prefetched) == (['d'], 0, ['d'])
-    assert response.embed.description == '**📻 g1 (2 songs)**'
+    assert '**📻 g1 (2 songs)**' in response.embed.description
 
 
 async def test_remove_a_group_that_is_playing_skips_its_song_too():
@@ -456,6 +456,7 @@ async def test_shutdown_saves_the_position_then_leaves_voice(monkeypatch):
     vc = VC()
     music_cog = cog(queued=['b'], playing=types.SimpleNamespace(data=entry('a')))
     music_cog.frozen = False
+    music_cog.listeners = {}
     music_cog.store = FakeStore()
     music_cog.bot = types.SimpleNamespace(voice_clients=[vc])
     player = music_cog.players[1]

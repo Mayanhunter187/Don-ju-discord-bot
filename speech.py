@@ -15,11 +15,12 @@ THREADS = 2
 START_TIMEOUT = 60
 CLIP_TIMEOUT = 20
 # Without the name as a hint the model writes "Don'Juice"
-HINT = "Don'Ju skip stop play"
+HINT = "Don'Ju skip stop play radio queue remove"
 
 def is_speech(text, no_speech_prob, avg_logprob):
     """False for noise, where the model tends to repeat the hint or make things up."""
-    return bool(text) and no_speech_prob < 0.5 and avg_logprob > -1 and text.strip(' .!?') != HINT
+    # A few words of the hint in its own order is it repeating the hint
+    return bool(text) and no_speech_prob < 0.5 and avg_logprob > -1 and 'skip stop' not in text
 
 class Speech:
     """The parent's side: one running speech process."""

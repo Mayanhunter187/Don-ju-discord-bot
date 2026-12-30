@@ -18,6 +18,8 @@ from urllib.parse import parse_qs, urlsplit
 import metrics
 import songstore
 import youtube
+from stats import Stats
+from style import card, decorate, err, icon, meta, progress_bar
 
 log = logging.getLogger(__name__)
 
@@ -61,18 +63,21 @@ QUEUE_KEYS = ('requested_by', '_resume_position', 'group', 'group_name')
 
 FLAVOR_TEXTS = {
     "download": [
-        "⬇️ **Intercepting transmission...** Downloading `{query}`...",
-        "📡 **Acquiring signal...** Fetching `{query}`...",
-        "👾 **Decoding matrix...** Downloading `{query}`...",
-        "⚡ **Charging capacitors...** Getting `{query}` ready...",
+        "**Intercepting transmission...** Downloading `{query}`",
+        "**Acquiring signal...** Fetching `{query}`",
+        "**Decoding matrix...** Downloading `{query}`",
+        "**Charging capacitors...** Getting `{query}` ready",
     ],
     "cache": [
-        "💿 **Dusting off the vinyl...** Found `{query}` in cache!",
-        "💾 **Loading from memory banks...** `{query}` is ready!",
-        "📼 **Rewinding tape...** `{query}` found locally!",
-        "📦 **Unboxing archives...** `{query}` is cached!",
+        "**Dusting off the vinyl...** Found `{query}` in the cache",
+        "**Loading from memory banks...** `{query}` is ready",
+        "**Rewinding tape...** `{query}` was already here",
+        "**Unboxing archives...** `{query}` is cached",
     ],
 }
+
+def flavor(kind, title):
+    return f"{icon('music')} {random.choice(FLAVOR_TEXTS[kind]).format(query=title)}"
 
 def trim_song(song):
     return {k: song[k] for k in STATE_SONG_KEYS if k in song}
@@ -87,6 +92,9 @@ def fmt_duration(seconds):
         return "?"
     return f"{int(seconds // 60)}:{int(seconds % 60):02d}"
 
+def fmt_size(size):
+    return f"{size / 1024**3:.2f} GB" if size >= 1024**3 else f"{size / 1024**2:.1f} MB"
+
 def shorten(text, limit):
     return text if len(text) <= limit else text[:limit - 3] + "..."
 
@@ -97,8 +105,8 @@ def check_length(song):
     """Refuse songs longer than MAX_SONG_SECONDS."""
     duration = song.get('duration')
     if duration and duration > MAX_SONG_SECONDS:
-        raise ValueError(f"❌ **Song Too Long**: This video is {int(duration // 60)}m {int(duration % 60):02d}s, "
-                         f"but the limit is {MAX_SONG_SECONDS // 60} minutes. Please choose a shorter song.")
+        raise ValueError(err(f"**That song is too long.** It's {fmt_duration(duration)}, and the limit is "
+                             f"{MAX_SONG_SECONDS // 60} minutes."))
 
 def is_playlist_url(url):
     """True for a link to a YouTube playlist itself, not to a song inside one."""
@@ -357,7 +365,7 @@ class MusicPlayer:
                 continue
             except Exception as e:
                 log.warning(f"Error converting data: {e}")
-                await self.channel.send(f'Error creating audio source: {e}')
+                await self.channel.send(err(f"Couldn't play that song: {e}"))
                 continue
 
             self.current = source
@@ -372,23 +380,21 @@ class MusicPlayer:
                 self.playback_start_time = time.time() - start_at
                 self.guild.voice_client.play(source, after=after_callback)
                 metrics.SONGS_PLAYED.labels(source.origin).inc()
+                if not start_at:  # not one picked up after a restart
+                    self.bot.get_cog("Music").stats.song_started()
 
                 # Set bot status to "Listening to [Song Name]"
                 await self.bot.change_presence(activity=discord.Activity(type=discord.ActivityType.listening, name=source.title))
 
-                embed = discord.Embed(title="Now Playing", description=f"[{source.title}]({source.webpage_url})", color=discord.Color.purple())
-                if source.thumbnail:
-                    embed.set_image(url=source.thumbnail)
-                if source.duration:
-                    embed.add_field(name="Duration", value=fmt_duration(source.duration), inline=True)
-                embed.add_field(name="Source", value="💾 Cached" if source.is_cached else "☁️ New", inline=True)
-                if source.requested_by:
-                    embed.add_field(name="Requested By", value=source.requested_by, inline=True)
-
                 # The first song after a restart says where it picked up, if not from the start
                 resume_position = song.get('_resume_position', 0)
-                if self.resumed_from_state and resume_position > 0:
-                    embed.set_footer(text=f"🔄 Resumed after bot restart at {fmt_duration(resume_position)}")
+                resumed = self.resumed_from_state and resume_position > 0
+                embed = card('play', "Now playing", f"**{link(source.title, source.webpage_url)}**",
+                             meta(fmt_duration(source.duration) if source.duration else None,
+                                  "From the cache" if source.is_cached else "New download",
+                                  source.requested_by and f"Requested by {source.requested_by}",
+                                  resumed and f"Picked up at {fmt_duration(resume_position)}"),
+                             image=source.thumbnail)
                 self.resumed_from_state = False
 
                 if not self.quiet_start:
@@ -411,7 +417,7 @@ class MusicPlayer:
                 self.bot.get_cog("Music").prefetch_next(self)
             except Exception as e:
                 log.warning(f"Error starting playback: {e}")
-                await self.channel.send(f"Error starting playback: {e}")
+                await self.channel.send(err(f"Couldn't start that song: {e}"))
                 self.next.set()  # Ensure we don't get stuck
 
             await self.next.wait()
@@ -434,7 +440,7 @@ class SearchButton(ui.Button):
     def __init__(self, title, url, is_cached, cog, interaction_user):
         # Cached songs are green, new downloads blue; labels hold 80 characters
         style = discord.ButtonStyle.green if is_cached else discord.ButtonStyle.blurple
-        emoji = "💾" if is_cached else "☁️"
+        emoji = icon('cache' if is_cached else 'music')
         super().__init__(style=style, label=shorten(title, 80), emoji=emoji)
         self.video_url = url
         self.cog = cog
@@ -453,11 +459,11 @@ class SearchView(ui.View):
         self.cog = cog
         self.interaction_user = interaction_user
 
-    @ui.button(label="Cancel", style=discord.ButtonStyle.red, emoji="❌")
+    @ui.button(label="Cancel", style=discord.ButtonStyle.gray)
     async def cancel_button(self, interaction: discord.Interaction, button: ui.Button):
         # Only the requester can cancel
         if interaction.user != self.interaction_user:
-            return await interaction.response.send_message("❌ This search menu is not for you!", ephemeral=True)
+            return await interaction.response.send_message(err("This search menu is not for you!"), ephemeral=True)
         # Remove the search menu; it may be gone already
         with contextlib.suppress(discord.NotFound):
             await interaction.response.defer()
@@ -474,9 +480,13 @@ class Music(commands.Cog):
         self.song_store = songstore.SongStore.from_env()  # None when off
         self.fetch_locks = weakref.WeakValueDictionary()  # video id -> lock, while in use
         self.prefetch_tasks = set()  # keeps the tasks from being garbage collected
+        self.stats = Stats(bot, self.song_store)
+        self.stats_task = None
+        self.listeners = {}  # guild id -> ids of the people with voice control on (cogs/voice.py)
         self.cleanup_partial_files()
         metrics.QUEUE_LENGTH.set_function(lambda: sum(p.queue.qsize() for p in list(self.players.values())))
         metrics.VOICE_CONNECTIONS.set_function(lambda: len(self.bot.voice_clients))
+        metrics.LISTENERS.set_function(self.stats.listeners)
         metrics.CACHE_BYTES.set_function(lambda: cache_stats()[0])
         metrics.CACHE_SONGS.set_function(lambda: cache_stats()[1])
 
@@ -485,8 +495,9 @@ class Music(commands.Cog):
             self.store_task = asyncio.create_task(self.store.run())
 
     async def cog_unload(self):
-        if self.store_task:
-            self.store_task.cancel()
+        for task in (self.store_task, self.stats_task):
+            if task:
+                task.cancel()
 
     async def shutdown(self):
         """Save the queue for whichever replica takes over, then leave voice.
@@ -655,7 +666,8 @@ class Music(commands.Cog):
                 state[guild_id] = {
                     'voice_channel': player.guild.voice_client.channel.id if player.guild.voice_client else None,
                     'text_channel': player.channel.id,
-                    'queue': queue_list
+                    'queue': queue_list,
+                    'listeners': sorted(self.listeners.get(guild_id, ())),
                 }
 
         self.store.save(state)
@@ -690,6 +702,7 @@ class Music(commands.Cog):
                     await player.queue.put(song)
                 # The first song was playing; pick it up where it was
                 player.seek_position = queue[0].get('_resume_position', 0)
+                self.bot.dispatch('playback_restored', guild, text_channel, data.get('listeners', []))
                 if self.bot.warmed_up:
                     # A live handover is a short gap in the song; don't announce it
                     player.quiet_start = True
@@ -708,14 +721,8 @@ class Music(commands.Cog):
                 if len(queue) > 10:
                     lines.append(f"\n*...and {len(queue) - 10} more songs*")
 
-                resume_embed = discord.Embed(
-                    title="🔄 Bot Resumed",
-                    description="I'm back! Resuming playback from where we left off...",
-                    color=discord.Color.blue()
-                )
-                resume_embed.add_field(name="📋 Queue Status", value=f"**{len(queue)}** song(s) queued", inline=False)
-                resume_embed.add_field(name="🎵 Up Next", value="\n".join(lines), inline=False)
-                resume_embed.set_footer(text="▶️ Starting playback now")
+                resume_embed = card('resume', "I'm back", "Picking up where we left off.\n", '\n'.join(lines),
+                                    meta(f"{len(queue)} song{'s' if len(queue) != 1 else ''} in the queue"))
                 await text_channel.send(embed=resume_embed)
 
                 log.info(f"Restored {len(queue)} queued song(s) in {guild.name}")
@@ -745,6 +752,7 @@ class Music(commands.Cog):
             self.state_loaded = True
             # During a handover this replica connects before it's in charge
             await self.bot.active.wait()
+            self.stats_task = asyncio.create_task(self.stats.run())
             await self.load_state()
 
     def get_player(self, interaction):
@@ -766,9 +774,9 @@ class Music(commands.Cog):
         is_cache_hit = bool(data)
 
         if is_cache_hit:
-            initial_msg = random.choice(FLAVOR_TEXTS["cache"]).format(query=data.get('title', query))
+            initial_msg = flavor('cache', data.get('title', query))
         else:
-            initial_msg = f"🔗 **Establishing Connection...**\n\nAccessing: `{query}`"
+            initial_msg = f"{icon('search')} **Looking that up...**"
 
         # Works for both deferred commands and button clicks
         try:
@@ -780,14 +788,14 @@ class Music(commands.Cog):
             try:
                 data = await song_info(query)
             except Exception as e:
-                await interaction.edit_original_response(content=f"Error finding song: {e}")
+                await interaction.edit_original_response(content=err(f"Couldn't find that song: {e}"))
                 return
 
             # The lookup names the song's file, which may be cached after all
             filename = ytdl.prepare_filename(data)
             is_cache_hit = os.path.exists(filename) or bool(self.song_store and await self.song_store.exists(filename))
-            texts = FLAVOR_TEXTS["cache" if is_cache_hit else "download"]
-            await interaction.edit_original_response(content=random.choice(texts).format(query=data.get('title', query)))
+            kind = 'cache' if is_cache_hit else 'download'
+            await interaction.edit_original_response(content=flavor(kind, data.get('title', query)))
 
         try:
             check_length(data)
@@ -805,14 +813,12 @@ class Music(commands.Cog):
                 if not is_cache_hit:
                     self.bot.loop.create_task(self.prefetch(data))
 
-                embed = discord.Embed(title="Queued", description=f"[{data['title']}]({data['webpage_url']})", color=discord.Color.green())
-                if data.get('thumbnail'):
-                    embed.set_image(url=data['thumbnail'])
-                if data.get('duration'):
-                    embed.add_field(name="Duration", value=fmt_duration(data['duration']))
-                embed.add_field(name="Position in Queue", value=f"#{player.queue.qsize()}", inline=True)
-                embed.add_field(name="Requested By", value=interaction.user.mention, inline=True)
-                embed.set_footer(text="💾 Instant Load (Cached)" if is_cache_hit else "☁️ New Download")
+                embed = card('added', "Added to the queue", f"**{link(data['title'], data['webpage_url'])}**",
+                             meta(fmt_duration(data['duration']) if data.get('duration') else None,
+                                  f"#{player.queue.qsize()} in the queue",
+                                  "Cached" if is_cache_hit else "Downloading",
+                                  f"Requested by {interaction.user.mention}"),
+                             thumbnail=data.get('thumbnail'))
                 await interaction.channel.send(embed=embed)
 
             # The status message was only for the requester; remove it
@@ -820,50 +826,50 @@ class Music(commands.Cog):
                 await interaction.delete_original_response()
             except Exception:
                 # Fallback if delete fails (e.g. too old), just edit to empty
-                await interaction.edit_original_response(content="✅ Queued", embed=None, view=None)
+                await interaction.edit_original_response(content=f"{icon('done')} Queued", embed=None, view=None)
 
             self.save_state()
 
         except ValueError as e:
             await interaction.edit_original_response(content=f"{e}")
         except Exception as e:
-            await interaction.edit_original_response(content=f"An error occurred: {e}")
+            await interaction.edit_original_response(content=err(f"Something went wrong: {e}"))
 
     async def queue_playlist(self, interaction: discord.Interaction, url: str):
         """Add a playlist's songs to the guild's queue."""
-        await interaction.edit_original_response(content="📃 **Reading the playlist...**", view=None, embed=None)
+        await interaction.edit_original_response(content=f"{icon('playlist')} **Reading the playlist...**", view=None, embed=None)
         try:
             data = await playlist_info(url)
         except Exception as e:
             log.info(f"Could not read a playlist: {e}")
             await interaction.edit_original_response(
-                content="❌ Couldn't read that playlist. It has to be public or unlisted, not private.")
+                content=err("Couldn't read that playlist. It has to be public or unlisted, not private."))
             return
 
         songs, skipped = playlist_songs(data['entries'])
         if not songs:
             await interaction.edit_original_response(
-                content=f"❌ No playable songs in that playlist (the limit is {MAX_SONG_SECONDS // 60} minutes per song).")
+                content=err(f"No playable songs in that playlist (the limit is {MAX_SONG_SECONDS // 60} minutes per song)."))
             return
 
-        await self.queue_songs(interaction, songs, title="📃 Playlist Queued",
+        await self.queue_songs(interaction, songs, kind='playlist', title="Playlist added",
                                name=f"📃 {data.get('title') or 'Playlist'}",
                                description=f"**{link(shorten(data.get('title') or 'Playlist', 200), data.get('webpage_url'))}**",
                                skipped=skipped, total=data.get('playlist_count'))
 
     async def queue_radio(self, interaction: discord.Interaction, search: str):
         """Queue a song and similar ones, from the Mix YouTube makes for it."""
-        await interaction.edit_original_response(content="📻 **Tuning the radio...**", view=None, embed=None)
+        await interaction.edit_original_response(content=f"{icon('radio')} **Tuning the radio...**", view=None, embed=None)
         try:
             if search.startswith(('http://', 'https://')):
                 video_id = youtube_video_id(search)
                 if not video_id:
-                    await interaction.edit_original_response(content="❌ That isn't a link to a YouTube song.")
+                    await interaction.edit_original_response(content=err("That isn't a link to a YouTube song."))
                     return
             else:
                 found = (await extract_info(f"ytsearch1:{search}", download=False, process=False)).get('entries')
                 if not found:
-                    await interaction.edit_original_response(content=f"❌ Couldn't find anything for: **{shorten(search, 200)}**")
+                    await interaction.edit_original_response(content=err(f"Couldn't find anything for: **{shorten(search, 200)}**"))
                     return
                 video_id = found[0]['id']
             url = f"https://www.youtube.com/watch?v={video_id}"
@@ -871,20 +877,20 @@ class Music(commands.Cog):
             data = await playlist_info(f"{url}&list=RD{video_id}")
         except Exception as e:
             log.info(f"Could not make a radio: {e}")
-            await interaction.edit_original_response(content="❌ Couldn't get similar songs from YouTube. Try again or pick another song.")
+            await interaction.edit_original_response(content=err("Couldn't get similar songs from YouTube. Try again or pick another song."))
             return
 
         songs, skipped = playlist_songs(data['entries'])
         # Without a Mix, YouTube gives nothing or just the song itself
         if not any(song['id'] != video_id for song in songs):
-            await interaction.edit_original_response(content="❌ YouTube has no similar songs for that one. Try another song.")
+            await interaction.edit_original_response(content=err("YouTube has no similar songs for that one. Try another song."))
             return
         seed = next((entry for entry in data['entries'] if entry.get('id') == video_id), {})
         name = shorten(seed.get('title') or data.get('title') or 'that song', 200)
-        await self.queue_songs(interaction, songs, title="📻 Radio Queued", name=f"📻 {name}",
+        await self.queue_songs(interaction, songs, kind='radio', title="Radio added", name=f"📻 {name}",
                                description=f"Songs like **{link(name, url)}**", skipped=skipped)
 
-    async def queue_songs(self, interaction, songs, *, title, name, description, skipped, total=None):
+    async def queue_songs(self, interaction, songs, *, kind, title, name, description, skipped, total=None):
         """Queue several songs as one group and announce them in one message."""
         player = self.get_player(interaction)
         was_empty = player.queue.empty()
@@ -896,21 +902,11 @@ class Music(commands.Cog):
         if player.current and was_empty:
             self.prefetch_next(player)
 
-        embed = discord.Embed(
-            title=title,
-            description=description,
-            color=discord.Color.green()
-        )
         added = f"{len(songs)} of {total}" if total and total > len(songs) else str(len(songs))
-        embed.add_field(name="Songs Added", value=added, inline=True)
-        embed.add_field(name="Requested By", value=interaction.user.mention, inline=True)
-        notes = []
-        if len(songs) == PLAYLIST_MAX_SONGS:
-            notes.append(f"Up to {PLAYLIST_MAX_SONGS} songs at a time")
-        if skipped:
-            notes.append(f"Skipped {skipped} unavailable or over {MAX_SONG_SECONDS // 60} minutes")
-        if notes:
-            embed.set_footer(text=" • ".join(notes))
+        embed = card(kind, title, description,
+                     meta(f"{added} songs added", f"Requested by {interaction.user.mention}"),
+                     meta(len(songs) == PLAYLIST_MAX_SONGS and f"Up to {PLAYLIST_MAX_SONGS} songs at a time",
+                          skipped and f"Skipped {skipped} unavailable or over {MAX_SONG_SECONDS // 60} minutes"))
         await interaction.channel.send(embed=embed)
 
         # The status message was only for the requester; remove it
@@ -923,7 +919,7 @@ class Music(commands.Cog):
     async def play(self, interaction: discord.Interaction, search: str):
         """Plays a song."""
         if not interaction.user.voice:
-            return await interaction.response.send_message('❌ You need to be in a voice channel to play music!', ephemeral=True)
+            return await interaction.response.send_message(err('You need to be in a voice channel to play music!'), ephemeral=True)
 
         # "random": a song from this replica's cache
         if search.lower() == 'random':
@@ -931,7 +927,7 @@ class Music(commands.Cog):
             random.shuffle(cached)
             info = next((info for info in map(read_info, cached) if info and info.get('webpage_url')), None)
             if not info:
-                return await interaction.response.send_message('❌ No cached songs available!', ephemeral=True)
+                return await interaction.response.send_message(err('No cached songs available!'), ephemeral=True)
             search = info['webpage_url']
 
         if not await self.join(interaction):
@@ -946,23 +942,14 @@ class Music(commands.Cog):
             await self.queue_song(interaction, search)
             return
 
-        embed = discord.Embed(
-            title="🔍 Searching YouTube",
-            description=f"**Query:** {search}\n\n🔄 Scanning YouTube's library...",
-            color=discord.Color.blue()
-        )
-        embed.set_footer(text="⚡ This usually takes just a few seconds")
+        embed = card('search', "Searching YouTube", f"**{search}**")
         scan_msg = await interaction.followup.send(embed=embed)
 
         try:
             data = await extract_info(f"ytsearch5:{search}", download=False, process=False)
             entries = data.get('entries') or []
             if not entries:
-                error_embed = discord.Embed(
-                    title="❌ No Results Found",
-                    description=f"Couldn't find anything for: **{search}**\n\n💡 Try a different search term!",
-                    color=discord.Color.red()
-                )
+                error_embed = card('error', "Nothing found", f"No results for **{search}**. Try another search.")
                 await scan_msg.edit(embed=error_embed)
                 return
 
@@ -979,24 +966,30 @@ class Music(commands.Cog):
                 button.row = row
                 view.add_item(button)
 
-            results_embed = discord.Embed(
-                title="🎵 Select a Song",
-                description="Cached songs are shown first:",
-                color=discord.Color.blue()
-            )
-            if entries[0].get('thumbnail'):
-                results_embed.set_thumbnail(url=entries[0]['thumbnail'])
-            results_embed.set_footer(text="🟢 Cached (Instant) | 🔵 New Download")
+            results_embed = card('search', "Pick a song", f"Results for **{search}**",
+                                 meta("Green ones are cached and start at once"),
+                                 thumbnail=entries[0].get('thumbnail'))
             await scan_msg.edit(embed=results_embed, view=view)
 
         except Exception as e:
-            error_embed = discord.Embed(
-                title="⚠️ Search Error",
-                description="Something went wrong while searching.\n\n💡 Try again in a moment!",
-                color=discord.Color.orange()
-            )
-            error_embed.add_field(name="🔍 Error Details", value=f"```{str(e)[:200]}```", inline=False)
+            error_embed = card('error', "Search failed", "Something went wrong. Try again in a moment.",
+                               meta(shorten(str(e), 200)))
             await scan_msg.edit(embed=error_embed)
+
+    async def play_first(self, interaction, search):
+        """Queue the best match for a search, without asking which one (voice control)."""
+        await interaction.edit_original_response(content=f"{icon('search')} **Looking for** {shorten(search, 200)}")
+        try:
+            data = await extract_info(f"ytsearch5:{search}", download=False, process=False)
+        except Exception as e:
+            log.info(f"Search failed: {e}")
+            await interaction.edit_original_response(content=err("The search failed. Try again in a moment."))
+            return
+        songs, _ = playlist_songs(data.get('entries') or [])
+        if not songs:
+            await interaction.edit_original_response(content=err(f"Couldn't find anything for: **{shorten(search, 200)}**"))
+            return
+        await self.queue_song(interaction, songs[0]['webpage_url'])
 
     async def join(self, interaction):
         """Acknowledge a command and join the user's voice channel. False if they left it."""
@@ -1014,14 +1007,9 @@ class Music(commands.Cog):
         if interaction.guild.voice_client is None:
             # Checked again: the user may have left since the command started
             if not interaction.user.voice:
-                await interaction.followup.send("❌ You need to be in a voice channel to play music!")
+                await interaction.followup.send(err("You need to be in a voice channel to play music!"))
                 return False
-            connecting_embed = discord.Embed(
-                title="🔗 Establishing Connection",
-                description=f"**Joining:** {interaction.user.voice.channel.name}\n\n🎵 Getting ready to play music...",
-                color=discord.Color.green()
-            )
-            connecting_embed.set_footer(text="✅ Connected! Ready to play")
+            connecting_embed = card('music', f"Joining {interaction.user.voice.channel.name}")
             await interaction.followup.send(embed=connecting_embed, ephemeral=True)
             await interaction.user.voice.channel.connect()
 
@@ -1032,7 +1020,7 @@ class Music(commands.Cog):
     async def radio(self, interaction: discord.Interaction, song: str):
         """Queue a song and similar ones."""
         if not interaction.user.voice:
-            return await interaction.response.send_message('❌ You need to be in a voice channel to play music!', ephemeral=True)
+            return await interaction.response.send_message(err('You need to be in a voice channel to play music!'), ephemeral=True)
         if await self.join(interaction):
             await self.queue_radio(interaction, song)
 
@@ -1041,9 +1029,9 @@ class Music(commands.Cog):
         """Skip the song."""
         vc = interaction.guild.voice_client
         if not vc or not vc.is_connected():
-            return await interaction.response.send_message('❌ I\'m not currently playing anything!', ephemeral=True)
+            return await interaction.response.send_message(err('I\'m not currently playing anything!'), ephemeral=True)
         if not vc.is_playing() and not vc.is_paused():
-            return await interaction.response.send_message('❌ Nothing is playing right now!', ephemeral=True)
+            return await interaction.response.send_message(err('Nothing is playing right now!'), ephemeral=True)
 
         player = self.get_player(interaction)
         current = player.current
@@ -1052,18 +1040,10 @@ class Music(commands.Cog):
         vc.stop()
         self.save_state()
 
-        embed = discord.Embed(
-            title="⏭️ Song Skipped",
-            description=f"**{link(current.title, current.webpage_url)}**" if current else "**Unknown**",
-            color=discord.Color.orange()
-        )
-        if current and current.thumbnail:
-            embed.set_thumbnail(url=current.thumbnail)
-        if current and current.duration:
-            embed.add_field(name="⏱️ Duration", value=fmt_duration(current.duration), inline=True)
-        embed.add_field(name="👤 Skipped By", value=interaction.user.mention, inline=True)
-        embed.add_field(name="📋 Songs in Queue", value=f"{queue_size} remaining", inline=True)
-        embed.set_footer(text="▶️ Playing next song now" if queue_size > 0 else "Queue is now empty")
+        embed = card('skip', "Skipped", f"**{link(current.title, current.webpage_url)}**" if current else None,
+                     meta(f"Skipped by {interaction.user.mention}",
+                          f"{queue_size} left in the queue" if queue_size else "The queue is empty now"),
+                     thumbnail=current.thumbnail if current else None)
         await interaction.response.send_message(embed=embed)
 
     def remove_item(self, player, item):
@@ -1086,7 +1066,7 @@ class Music(commands.Cog):
         player = self.players.get(interaction.guild.id)
         songs = find_item(queue_items(player.queue._queue), item) if player else None
         if not songs:
-            return await interaction.response.send_message("❌ That isn't in the queue. Use `/queue` to see what is.", ephemeral=True)
+            return await interaction.response.send_message(err("That isn't in the queue. Use `/queue` to see what is."), ephemeral=True)
 
         vc = interaction.guild.voice_client
         title = item_title(songs)
@@ -1095,11 +1075,9 @@ class Music(commands.Cog):
             vc.stop()
         self.save_state()
 
-        embed = discord.Embed(title="🗑️ Removed from Queue", description=f"**{title}**", color=discord.Color.orange())
-        embed.add_field(name="👤 Removed By", value=interaction.user.mention, inline=True)
-        embed.add_field(name="📋 Songs in Queue", value=f"{player.queue.qsize()} remaining", inline=True)
-        if skip:
-            embed.set_footer(text="⏭️ Its current song was skipped too")
+        embed = card('remove', "Removed from the queue", f"**{decorate(title)}**",
+                     meta(f"Removed by {interaction.user.mention}", f"{player.queue.qsize()} left in the queue",
+                          skip and "Its current song was skipped too"))
         await interaction.response.send_message(embed=embed)
 
     @remove.autocomplete('item')
@@ -1118,18 +1096,14 @@ class Music(commands.Cog):
         vc = interaction.guild.voice_client
 
         if not vc or not vc.is_connected():
-            return await interaction.response.send_message('❌ I\'m not currently connected to a voice channel!', ephemeral=True)
+            return await interaction.response.send_message(err('I\'m not currently connected to a voice channel!'), ephemeral=True)
 
         player = self.get_player(interaction)
         while not player.queue.empty():
             player.queue.get_nowait()
         vc.stop()
 
-        embed = discord.Embed(
-            title="⏹️ Playback Stopped",
-            description=f"Stopped by {interaction.user.mention}\nQueue cleared.",
-            color=discord.Color.red()
-        )
+        embed = card('stop', "Stopped", "The queue is cleared.", meta(f"Stopped by {interaction.user.mention}"))
         await interaction.response.send_message(embed=embed)
 
     @app_commands.command(name="queue", description="Shows the queue")
@@ -1137,17 +1111,13 @@ class Music(commands.Cog):
         """Show the playing song and the ones waiting after it."""
         vc = interaction.guild.voice_client
         if not vc or not vc.is_connected():
-            return await interaction.response.send_message('❌ I\'m not currently connected to a voice channel!', ephemeral=True)
+            return await interaction.response.send_message(err('I\'m not currently connected to a voice channel!'), ephemeral=True)
 
         player = self.players.get(interaction.guild.id)
         current = player.current if player else None
         upcoming = list(player.queue._queue) if player else []
         if not current and not upcoming:
-            empty_embed = discord.Embed(
-                title="📭 Queue is Empty",
-                description="No songs are currently queued.\n\n💡 Use `/play` to add some tracks!",
-                color=discord.Color.light_gray()
-            )
+            empty_embed = card('queue', "The queue is empty", "Add something with `/play` or `/radio`.")
             return await interaction.response.send_message(embed=empty_embed)
 
         fmt = ""
@@ -1155,10 +1125,10 @@ class Music(commands.Cog):
         if current:
             total_duration += current.duration or 0
             title = link(shorten(current.title, 48), current.webpage_url)
-            fmt += f"▶️ **Now Playing:** {title} • `{fmt_duration(current.duration)}`\n\n"
+            fmt += f"{icon('play')} **{title}** • `{fmt_duration(current.duration)}`\n\n"
 
         if upcoming:
-            fmt += "**Up Next:**\n"
+            fmt += "**Up next**\n"
         total_duration += sum(song.get('duration') or 0 for song in upcoming)
         items = queue_items(upcoming)
         for i, item in enumerate(items):
@@ -1166,7 +1136,7 @@ class Music(commands.Cog):
             title = link(shorten(song.get('title') or 'Unknown Title', 48), song.get('webpage_url'))
             if song.get('group'):
                 length = fmt_duration(sum(s.get('duration') or 0 for s in item))
-                line = f"`{i + 1}.` **{item_title(item)}** • `{length}`\n-# Next: {title}\n"
+                line = f"`{i + 1}.` **{decorate(item_title(item))}** • `{length}`\n-# Next: {title}\n"
             else:
                 line = f"`{i + 1}.` {title} • `{fmt_duration(song.get('duration'))}`\n"
             if len(fmt) + len(line) > 3800:  # Leave room for footer
@@ -1175,69 +1145,66 @@ class Music(commands.Cog):
             fmt += line
 
         total_tracks = len(upcoming) + (1 if current else 0)
-        embed = discord.Embed(
-            title=f'📜 Queue — {total_tracks} Track{"s" if total_tracks != 1 else ""}',
-            description=fmt,
-            color=discord.Color.blue()
-        )
+        time_str = None
         if total_duration > 0:
             mins, secs = divmod(int(total_duration), 60)
             time_str = f"{mins // 60}h {mins % 60}m" if mins >= 60 else f"{mins}m {secs}s"
-            embed.set_footer(text=f"⏱️ Total Duration: {time_str}")
+        embed = card('queue', "Queue", fmt,
+                     meta(f"{total_tracks} song{'s' if total_tracks != 1 else ''}", time_str))
         await interaction.response.send_message(embed=embed)
 
-    @app_commands.command(name="cache", description="Shows cache statistics")
+    @app_commands.command(name="stats", description="Shows listeners, songs played and cached, across every server")
+    async def stats_info(self, interaction: discord.Interaction):
+        await self.send_stats(interaction)
+
+    @app_commands.command(name="cache", description="Shows cache statistics (the same as /stats)")
     async def cache_info(self, interaction: discord.Interaction):
-        """Show how many songs this replica has cached, and the largest ones."""
-        if not os.path.exists('songs'):
-            return await interaction.response.send_message('❌ Cache directory not found!', ephemeral=True)
+        await self.send_stats(interaction)
 
-        total_size, total_songs = cache_stats()
-        if total_size >= 1024**3:
-            size_str = f"{total_size / 1024**3:.2f} GB"
-        elif total_size >= 1024**2:
-            size_str = f"{total_size / 1024**2:.2f} MB"
-        else:
-            size_str = f"{total_size / 1024:.2f} KB"
-
-        embed = discord.Embed(
-            title="💾 Cache Statistics",
-            description=f"**{total_songs}** songs cached\n**{size_str}** total size",
-            color=discord.Color.green()
-        )
-
+    async def send_stats(self, interaction):
+        """Totals over every server and both bots, then this replica's own cache."""
+        await interaction.response.defer()
+        usage, totals = await asyncio.gather(self.song_store.usage() if self.song_store else asyncio.sleep(0),
+                                             self.stats.totals())
+        cache_size, cached = cache_stats()
+        songs, size = usage or (cached, cache_size)
+        lines = [
+            f"{icon('mic')} **{totals['listeners']}** listening now, **{totals['most']}** at most",
+            f"{icon('music')} **{totals['played']:,}** song{'s' if totals['played'] != 1 else ''} played since <t:{int(totals['since'])}:D>",
+            f"{icon('cache')} **{songs:,}** songs cached, {fmt_size(size)}",
+            f"{icon('done')} **{totals['servers']}** server{'s' if totals['servers'] != 1 else ''}",
+        ]
         largest = sorted(cached_audio(), key=lambda song: song[2], reverse=True)[:5]
         if largest:
-            lines = []
-            for i, (video_id, filename, size) in enumerate(largest, 1):
+            lines.append("\n**Largest songs**")
+            for i, (video_id, filename, song_size) in enumerate(largest, 1):
                 info = read_info(video_id) or {}
                 title = shorten(info.get('title', filename), 43)
-                lines.append(f"`{i}.` {title} • `{fmt_duration(info.get('duration'))}` • {size / 1024**2:.1f} MB")
-            embed.add_field(name="📊 Largest Files", value="\n".join(lines), inline=False)
-
-        embed.set_footer(text="💡 Use /play to cache more songs automatically")
-        await interaction.response.send_message(embed=embed)
+                lines.append(f"`{i}.` {title} • `{fmt_duration(info.get('duration'))}` • {fmt_size(song_size)}")
+        await interaction.followup.send(embed=card(
+            'queue', "Don'Ju stats", *lines,
+            meta(f"This copy of the bot has {cached} of those songs at hand", fmt_size(cache_size))))
 
     @app_commands.command(name="playing", description="Shows the currently playing song")
     async def now_playing(self, interaction: discord.Interaction):
         """Shows the currently playing song."""
         if not interaction.user.voice:
-            return await interaction.response.send_message('❌ You need to be in a voice channel to see what\'s playing!', ephemeral=True)
+            return await interaction.response.send_message(err('You need to be in a voice channel to see what\'s playing!'), ephemeral=True)
 
         player = self.players.get(interaction.guild.id)
         if not player or not player.current:
-            return await interaction.response.send_message('❌ Nothing is currently playing!', ephemeral=True)
+            return await interaction.response.send_message(err('Nothing is currently playing!'), ephemeral=True)
 
         source = player.current
-        embed = discord.Embed(title="Now Playing", description=f"[{source.title}]({source.webpage_url})", color=discord.Color.purple())
-        if source.thumbnail:
-            embed.set_image(url=source.thumbnail)
+        bar = None
         if source.duration:
             position = int(time.time() - player.playback_start_time) if player.playback_start_time else 0
-            embed.add_field(name="Duration", value=f"{fmt_duration(position)} / {fmt_duration(source.duration)}", inline=True)
-        if source.requested_by:
-            embed.add_field(name="Requested By", value=source.requested_by, inline=True)
-        embed.set_footer(text="💾 Playing from Cache" if source.is_cached else "☁️ New Download")
+            bar = (f"{progress_bar(position, source.duration)}\n"
+                   f"`{fmt_duration(position)} / {fmt_duration(source.duration)}`")
+        embed = card('play', "Now playing", f"**{link(source.title, source.webpage_url)}**", bar,
+                     meta("From the cache" if source.is_cached else "New download",
+                          source.requested_by and f"Requested by {source.requested_by}"),
+                     image=source.thumbnail)
         await interaction.response.send_message(embed=embed)
 
 async def setup(bot):

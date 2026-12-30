@@ -1,4 +1,4 @@
-"""Hear one person in a voice channel (for the voice command trial).
+"""Hear one person in a voice channel (for voice control).
 
 discord.py only sends audio. This reads the packets it ignores: undo the
 transport encryption, then Discord's end-to-end encryption (DAVE) with the
@@ -6,7 +6,6 @@ session discord.py already keeps. A frame only decrypts with the key of the
 person who sent it, so trying just the chosen person's key is what keeps
 everyone else's audio unread. Nothing is written to disk.
 """
-import re
 import threading
 import time
 
@@ -24,17 +23,6 @@ END_OF_SPEECH = 0.6  # seconds without audio; Discord sends none during silence
 MIN_SPEECH = 0.3
 MAX_SPEECH = 10
 RETRY_OTHERS = 0.2  # how often to check whether an unknown stream is the chosen person
-
-# How the speech model writes "Don'Ju" ("Don'Ju's", "Don't'Ju", "Don'Juice").
-# "Don't you" is left out: people say that all the time.
-COMMAND = re.compile(
-    r"\W*(?:(?:hey|ok|okay)\W+)?don\W*t?\W*(?:ju|jew|joo|juice)(?:\W?s)?\W+(skip|stop|play)\b\W*(.*)",
-    re.IGNORECASE)
-
-def parse_command(text):
-    """(command, rest) if the text is addressed to the bot, else None."""
-    match = COMMAND.match(text)
-    return (match[1].lower(), match[2].strip()) if match else None
 
 class Listener:
     """Collects what one user says over a connected voice client."""

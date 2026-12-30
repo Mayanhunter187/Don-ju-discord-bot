@@ -1,0 +1,75 @@
+"""What people say to the bot, and which command they mean."""
+import difflib
+import re
+
+# How the speech model writes "Don'Ju" ("Don'Ju's", "Don't'Ju", "Don'Juice").
+# "Don't you" is left out: people say that all the time.
+WAKE = re.compile(
+    r"\W*(?:(?:hey|ok|okay|yo)\W+)?don\W*t?\W*(?:ju|jew|joo|juice)(?:\W?s)?\b\W*(.*)", re.IGNORECASE | re.DOTALL)
+
+# Only these may follow "skip" and "stop", so "Don'Ju, stop being weird" doesn't clear the queue
+FILLER = r"(?:\W+(?:this|that|the|it|one|song|track|music|playing|now|please))*"
+
+# First match wins; a group is the command's argument
+RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
+    ('stats', r"(?:(?:show|open)\W+(?:me\W+)?(?:the\W+)?)?(?:stats|statistics)"),
+    ('unlisten', r"(?:stop|quit) listening.*"),
+    ('skip', r"(?:skip|next)" + FILLER),
+    ('stop', r"stop" + FILLER),
+    ('playing', r"(?:what's|what is|whats|was|now) (?:currently )?playing.*|what song is (?:this|that|it).*|"
+                r"(?:what's|what is|whats) (?:this|that) song.*"),
+    ('queue', r"(?:(?:show|open|what's|what is|whats)\W+(?:me\W+)?(?:in\W+|on\W+)?(?:the\W+)?)?(?:queue|cue|q)|"
+              r"(?:what's|what is|whats) (?:up )?next"),
+    ('remove', r"(?:remove|delete)\W+(.+)"),
+    # Not "play radio ...": that may be a song, like Radio Ga Ga
+    ('radio', r"radio\W+(?:(?:of|for|from|with|like)\W+)?(.+)|"
+              r"(?:play|start|put on)\W+(?:(?:a|the)\W+)?radio\W+(?:of|for|from|with|like)\W+(.+)|"
+              r"(?:play|start|put on)\W+(?:(?:some|more)\W+)?(?:songs|music|something|stuff) (?:like|similar to)\W+(.+)"),
+    ('random', r"play\W+(?:(?:something|anything|a)\W+)?random(?:\W+(?:song|one|music))?"),
+    ('play', r"(?:play|put on)\W+(.+)"),
+    ('help', r"help.*"),
+)]
+
+NUMBERS = {word: n for n, words in enumerate((
+    'one first', 'two second to too', 'three third', 'four fourth for', 'five fifth', 'six sixth', 'seven seventh',
+    'eight eighth ate', 'nine ninth', 'ten tenth'), 1) for word in words.split()}
+
+def parse_command(text):
+    """(command, argument) if the text is addressed to the bot, else None.
+
+    The command is 'unknown' when the bot was addressed but not understood.
+    """
+    match = WAKE.match(text.replace('’', "'"))
+    if not match:
+        return None
+    said = match[1].strip(' .,!?')
+    for name, rule in RULES:
+        if found := rule.fullmatch(said):
+            return name, next((group for group in found.groups() if group), '')
+    return 'unknown', said
+
+def words(text):
+    return re.findall(r"\w+", text.lower())
+
+def pick_item(titles, said):
+    """Which of the queue's titles someone means: its number, or part of its name. None if unclear."""
+    spoken = [word for word in words(said) if word not in ('the', 'number', 'song', 'item', 'please')]
+    if not spoken or not titles:
+        return None
+    if spoken == ['last'] or spoken == ['last', 'one']:
+        return len(titles) - 1
+    if len(spoken) == 1 or (len(spoken) == 2 and spoken[1] == 'one'):
+        number = int(spoken[0]) if spoken[0].isdecimal() else NUMBERS.get(spoken[0])
+        if number:
+            return number - 1 if number <= len(titles) else None
+        # How /playlist and /radio groups are marked
+        mark = {'radio': '📻', 'playlist': '📃'}.get(spoken[0])
+        if mark:
+            return next((i for i, title in enumerate(titles) if title.startswith(mark)), None)
+
+    def score(title):
+        in_title = words(title)
+        return sum(bool(difflib.get_close_matches(word, in_title, 1, 0.75)) for word in spoken) / len(spoken)
+
+    best = max(range(len(titles)), key=lambda i: score(titles[i]))
+    return best if score(titles[best]) >= 0.6 else None

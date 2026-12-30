@@ -1,0 +1,84 @@
+"""How the bot's messages look: its own icons, one card layout, one colour per kind.
+
+The icons in assets/icons are uploaded to the bot's Discord application as
+emojis the first time they're needed. Until then, or if that fails, plain
+emojis are used.
+"""
+import hashlib
+import logging
+from pathlib import Path
+
+import discord
+
+log = logging.getLogger(__name__)
+
+ICONS = Path(__file__).parent / 'assets' / 'icons'
+
+VIOLET, TEAL, BLUE, AMBER, RED, GREY = 0x8A5CF6, 0x1FBFA5, 0x4B87F0, 0xF5943A, 0xE84A5F, 0x6B7285
+
+# Icon: (plain emoji to fall back on, the card's colour)
+LOOK = {
+    'play': ('▶️', VIOLET), 'music': ('🎵', VIOLET), 'resume': ('🔄', VIOLET), 'mic': ('🎙️', VIOLET),
+    'added': ('➕', TEAL), 'done': ('✅', TEAL), 'radio': ('📻', TEAL), 'playlist': ('📃', TEAL),
+    'queue': ('📜', BLUE), 'search': ('🔍', BLUE), 'cache': ('💾', BLUE), 'help': ('❔', BLUE),
+    'skip': ('⏭️', AMBER), 'remove': ('🗑️', AMBER), 'stop': ('⏹️', RED), 'error': ('❌', RED), 'mic_off': ('🔇', GREY),
+    'bar_start': ('▬', None), 'bar_full': ('▬', None), 'bar_knob': ('🔘', None),
+    'bar_empty': ('▬', None), 'bar_end': ('▬', None),
+}
+BAR_LENGTH = 12
+
+uploaded = {}  # icon -> the emoji as text, <:name:id>
+
+def icon(name):
+    return uploaded.get(name) or LOOK[name][0]
+
+def err(text):
+    return f"{icon('error')} {text}"
+
+def decorate(title):
+    """Queue groups are stored with a plain 📻 or 📃 in front; show the bot's icon instead."""
+    for name in ('radio', 'playlist'):
+        plain = LOOK[name][0]
+        if title.startswith(plain):
+            return icon(name) + title.removeprefix(plain)
+    return title
+
+def meta(*parts):
+    """The small grey line under a card's text. Empty parts are left out."""
+    shown = [str(part) for part in parts if part]
+    return f"-# {'  •  '.join(shown)}" if shown else ''
+
+def card(name, heading, *lines, thumbnail=None, image=None):
+    """A message card: icon and heading, then the lines that aren't empty."""
+    text = '\n'.join([f"### {icon(name)} {heading}", *(line for line in lines if line)])
+    embed = discord.Embed(description=text, color=LOOK[name][1])
+    if thumbnail:
+        embed.set_thumbnail(url=thumbnail)
+    if image:
+        embed.set_image(url=image)
+    return embed
+
+def progress_bar(position, duration):
+    knob = min(int(position / duration * BAR_LENGTH), BAR_LENGTH - 1) if duration else 0
+    names = ['bar_full' if i < knob else 'bar_empty' for i in range(BAR_LENGTH)]
+    names[0], names[-1] = 'bar_start', 'bar_end'
+    names[knob] = 'bar_knob'
+    return ''.join(icon(name) for name in names)
+
+async def load_icons(client):
+    """Find the bot's icons on Discord, uploading the ones that aren't there yet."""
+    try:
+        existing = {emoji.name: emoji for emoji in await client.fetch_application_emojis()}
+        added = 0
+        for name in LOOK:
+            image = (ICONS / f'{name}.png').read_bytes()
+            # Named after its content, so a redrawn icon is uploaded as a new one
+            emoji_name = f'dj_{name}_{hashlib.sha256(image).hexdigest()[:6]}'
+            emoji = existing.get(emoji_name)
+            if emoji is None:
+                emoji = await client.create_application_emoji(name=emoji_name, image=image)
+                added += 1
+            uploaded[name] = str(emoji)
+        log.info(f"Icons ready, {added} uploaded")
+    except Exception as e:
+        log.warning(f"Could not load the icons, using plain emojis for the rest: {e!r}")
