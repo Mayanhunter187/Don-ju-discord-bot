@@ -58,8 +58,17 @@ class Control(ui.Button):
             picture = 'play'
         if name == 'listen' and not listening:
             picture = 'mic_off'
+        label = name.capitalize()
+        if name == 'pause' and player and player.paused:
+            label = 'Resume'
+        elif name == 'repeat' and player and player.repeat != 'off':
+            label = f'Repeating {player.repeat}'
+        elif name == 'listen':
+            label = 'Voice on' if listening else 'Voice off'
+        elif name == 'undo':
+            label = 'Bring them back'
         # The same id on every card, so cards from before an update keep working
-        super().__init__(emoji=icon(picture), label="Bring them back" if name == 'undo' else None, row=row, custom_id=f'don-ju:{name}',
+        super().__init__(emoji=icon(picture), label=label, row=row, custom_id=f'don-ju:{name}',
                          disabled=bool(player and needs_song and not player.current))
         self.name = name
 

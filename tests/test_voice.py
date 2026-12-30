@@ -762,6 +762,15 @@ async def test_one_player_card(room):
     room.player.dropped = [song('x')]
     assert [b.name for row in room.music.player_card(room.player)[1] for b in row] == ['undo', 'listen']
 
+def test_buttons_say_what_they_do(room):
+    def labels():
+        return [b.label for row in room.music.player_card(room.player)[1] for b in row]
+
+    assert labels() == ['Back', 'Pause', 'Skip', 'Stop', 'Queue', 'Shuffle', 'Repeat', 'Quieter', 'Louder', 'Voice on']
+    room.player.paused_at, room.player.repeat = 1, 'song'
+    room.music.prefs(9).on = False
+    assert {'Resume', 'Repeating song', 'Voice off'} <= set(labels())
+
 async def test_a_card_from_before_the_panels_is_replaced(room):
     await room.player.show_card()
     old = room.player.card
