@@ -60,7 +60,7 @@ def test_trim_song_keeps_only_resume_fields():
 
 def test_music_cog_commands():
     names = {command.name for command in music.Music.__cog_app_commands__}
-    assert names == {'play', 'skip', 'stop', 'queue', 'cache', 'playing'}
+    assert names == {'play', 'radio', 'skip', 'stop', 'queue', 'cache', 'playing'}
 
 
 def test_search_results_keep_youtube_order_with_cached_first():
@@ -249,3 +249,55 @@ async def test_queue_playlist_says_when_it_cannot_be_read(monkeypatch):
     await music_cog.queue_playlist(interaction, 'url')
     assert music_cog.players[1].queue.empty()
     assert "Couldn't read that playlist" in interaction.status
+
+
+@pytest.mark.parametrize('url, expected', [
+    ('https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=5', 'dQw4w9WgXcQ'),
+    ('https://music.youtube.com/watch?v=dQw4w9WgXcQ', 'dQw4w9WgXcQ'),
+    ('https://youtu.be/dQw4w9WgXcQ?si=x', 'dQw4w9WgXcQ'),
+    ('https://www.youtube.com/shorts/dQw4w9WgXcQ', 'dQw4w9WgXcQ'),
+    ('https://www.youtube.com/watch?v=short', None),
+    ('https://www.youtube.com/playlist?list=PL123', None),
+    ('https://example.com/watch?v=dQw4w9WgXcQ', None),
+])
+def test_youtube_video_id(url, expected):
+    assert music.youtube_video_id(url) == expected
+
+
+async def run_radio(monkeypatch, search, entries):
+    read = []
+
+    async def playlist_info(url):
+        read.append(url)
+        return {'title': 'Mix', 'entries': entries}
+
+    async def extract_info(query, **kwargs):
+        assert query == 'ytsearch1:some song'
+        return {'entries': [{'id': 'dQw4w9WgXcQ'}]}
+
+    monkeypatch.setattr(music, 'playlist_info', playlist_info)
+    monkeypatch.setattr(music, 'extract_info', extract_info)
+    music_cog = full_cog()
+    interaction = FakeInteraction()
+    await music_cog.queue_radio(interaction, search)
+    return read, [song['id'] for song in music_cog.players[1].queue._queue], interaction
+
+
+@pytest.mark.parametrize('search', ['some song', 'https://youtu.be/dQw4w9WgXcQ'])
+async def test_radio_queues_the_song_and_its_mix(monkeypatch, search):
+    read, queued, interaction = await run_radio(monkeypatch, search, [entry('dQw4w9WgXcQ'), entry('b'), entry('c')])
+    assert read == ['https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=RDdQw4w9WgXcQ']
+    assert queued == ['dQw4w9WgXcQ', 'b', 'c']
+    assert 'Song dQw4w9WgXcQ' in interaction.sent[0].description
+    assert interaction.status is None
+
+
+@pytest.mark.parametrize('search, entries, message', [
+    ('some song', [entry('dQw4w9WgXcQ')], 'no similar songs'),
+    ('some song', [], 'no similar songs'),
+    ('https://example.com/x', [entry('b')], "isn't a link"),
+])
+async def test_radio_says_why_it_queued_nothing(monkeypatch, search, entries, message):
+    _, queued, interaction = await run_radio(monkeypatch, search, entries)
+    assert queued == []
+    assert message in interaction.status

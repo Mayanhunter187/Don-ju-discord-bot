@@ -41,6 +41,7 @@ class Help(commands.Cog):
             # Playback Controls
             playback_cmds = [
                 ("play", "Play a song from YouTube (song or playlist URL, search, or `random` for a cached song)"),
+                ("radio", "Play a song and similar ones after it (URL or search)"),
                 ("playing", "Show the current song and its progress"),
                 ("skip", "Skip to the next song"),
                 ("stop", "Stop playback and clear the queue")

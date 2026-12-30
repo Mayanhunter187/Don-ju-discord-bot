@@ -8,6 +8,7 @@ downloaded once and cached on disk, and the queue survives restarts.
 | Command | What it does |
 |---|---|
 | `/play <url or search>` | Play a URL, or pick from the top five search results. A playlist URL adds its first 25 songs. `random` plays a cached song. |
+| `/radio <url or search>` | Play a song and up to 24 similar ones, from the Mix YouTube makes for it. |
 | `/playing` | Show the current song and its progress |
 | `/skip` | Skip to the next song |
 | `/stop` | Stop playback and clear the queue |

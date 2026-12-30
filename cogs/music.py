@@ -127,6 +127,24 @@ def is_playlist_url(url):
     return ((host == 'youtube.com' or host.endswith('.youtube.com'))
             and parts.path.rstrip('/') == '/playlist' and bool(parse_qs(parts.query).get('list')))
 
+def youtube_video_id(url):
+    """The video id in a YouTube link, or None."""
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname or ''
+    except ValueError:
+        return None
+    path = parts.path.strip('/').split('/')
+    video_id = None
+    if host == 'youtu.be':
+        video_id = path[0]
+    elif host == 'youtube.com' or host.endswith('.youtube.com'):
+        if path[0] == 'watch':
+            video_id = parse_qs(parts.query).get('v', [None])[0]
+        elif path[0] in ('shorts', 'embed', 'live') and len(path) > 1:
+            video_id = path[1]
+    return video_id if video_id and re.fullmatch(r'[0-9A-Za-z_-]{11}', video_id) else None
+
 def playlist_songs(entries):
     """The playable songs of a playlist, up to PLAYLIST_MAX_SONGS, and how many were passed over.
 
@@ -795,6 +813,45 @@ class Music(commands.Cog):
                 content=f"❌ No playable songs in that playlist (the limit is {MAX_SONG_SECONDS // 60} minutes per song).")
             return
 
+        await self.queue_songs(interaction, songs, title="📃 Playlist Queued",
+                               description=f"**{link(shorten(data.get('title') or 'Playlist', 200), data.get('webpage_url'))}**",
+                               skipped=skipped, total=data.get('playlist_count'))
+
+    async def queue_radio(self, interaction: discord.Interaction, search: str):
+        """Queue a song and similar ones, from the Mix YouTube makes for it."""
+        await interaction.edit_original_response(content="📻 **Tuning the radio...**", view=None, embed=None)
+        try:
+            if search.startswith(('http://', 'https://')):
+                video_id = youtube_video_id(search)
+                if not video_id:
+                    await interaction.edit_original_response(content="❌ That isn't a link to a YouTube song.")
+                    return
+            else:
+                found = (await extract_info(f"ytsearch1:{search}", download=False, process=False)).get('entries')
+                if not found:
+                    await interaction.edit_original_response(content=f"❌ Couldn't find anything for: **{shorten(search, 200)}**")
+                    return
+                video_id = found[0]['id']
+            url = f"https://www.youtube.com/watch?v={video_id}"
+            # RD + a video id is the Mix that starts from that video
+            data = await playlist_info(f"{url}&list=RD{video_id}")
+        except Exception as e:
+            log.info(f"Could not make a radio: {e}")
+            await interaction.edit_original_response(content="❌ Couldn't get similar songs from YouTube. Try again or pick another song.")
+            return
+
+        songs, skipped = playlist_songs(data['entries'])
+        # Without a Mix, YouTube gives nothing or just the song itself
+        if not any(song['id'] != video_id for song in songs):
+            await interaction.edit_original_response(content="❌ YouTube has no similar songs for that one. Try another song.")
+            return
+        seed = next((entry for entry in data['entries'] if entry.get('id') == video_id), {})
+        name = shorten(seed.get('title') or data.get('title') or 'that song', 200)
+        await self.queue_songs(interaction, songs, title="📻 Radio Queued",
+                               description=f"Songs like **{link(name, url)}**", skipped=skipped)
+
+    async def queue_songs(self, interaction, songs, *, title, description, skipped, total=None):
+        """Queue several songs at once and announce them in one message."""
         player = self.get_player(interaction)
         was_empty = player.queue.empty()
         for song in songs:
@@ -805,17 +862,16 @@ class Music(commands.Cog):
             self.prefetch_next(player)
 
         embed = discord.Embed(
-            title="📃 Playlist Queued",
-            description=f"**{link(shorten(data.get('title') or 'Playlist', 200), data.get('webpage_url'))}**",
+            title=title,
+            description=description,
             color=discord.Color.green()
         )
-        total = data.get('playlist_count')
         added = f"{len(songs)} of {total}" if total and total > len(songs) else str(len(songs))
         embed.add_field(name="Songs Added", value=added, inline=True)
         embed.add_field(name="Requested By", value=interaction.user.mention, inline=True)
         notes = []
         if len(songs) == PLAYLIST_MAX_SONGS:
-            notes.append(f"Up to {PLAYLIST_MAX_SONGS} songs per playlist")
+            notes.append(f"Up to {PLAYLIST_MAX_SONGS} songs at a time")
         if skipped:
             notes.append(f"Skipped {skipped} unavailable or over {MAX_SONG_SECONDS // 60} minutes")
         if notes:
@@ -843,30 +899,8 @@ class Music(commands.Cog):
                 return await interaction.response.send_message('❌ No cached songs available!', ephemeral=True)
             search = info['webpage_url']
 
-        # Always reply privately; the public messages come later
-        try:
-            await interaction.response.defer(ephemeral=True)
-        except discord.HTTPException as e:
-            # 40060: already acknowledged, which is fine
-            if e.code != 40060:
-                raise
-
-        # Creates the guild's player, bound to this text channel
-        self.get_player(interaction)
-
-        if interaction.guild.voice_client is None:
-            # Checked again: the user may have left since the command started
-            if not interaction.user.voice:
-                await interaction.followup.send("❌ You need to be in a voice channel to play music!")
-                return
-            connecting_embed = discord.Embed(
-                title="🔗 Establishing Connection",
-                description=f"**Joining:** {interaction.user.voice.channel.name}\n\n🎵 Getting ready to play music...",
-                color=discord.Color.green()
-            )
-            connecting_embed.set_footer(text="✅ Connected! Ready to play")
-            await interaction.followup.send(embed=connecting_embed, ephemeral=True)
-            await interaction.user.voice.channel.connect()
+        if not await self.join(interaction):
+            return
 
         if is_playlist_url(search):
             await self.queue_playlist(interaction, search)
@@ -928,6 +962,44 @@ class Music(commands.Cog):
             )
             error_embed.add_field(name="🔍 Error Details", value=f"```{str(e)[:200]}```", inline=False)
             await scan_msg.edit(embed=error_embed)
+
+    async def join(self, interaction):
+        """Acknowledge a command and join the user's voice channel. False if they left it."""
+        # Always reply privately; the public messages come later
+        try:
+            await interaction.response.defer(ephemeral=True)
+        except discord.HTTPException as e:
+            # 40060: already acknowledged, which is fine
+            if e.code != 40060:
+                raise
+
+        # Creates the guild's player, bound to this text channel
+        self.get_player(interaction)
+
+        if interaction.guild.voice_client is None:
+            # Checked again: the user may have left since the command started
+            if not interaction.user.voice:
+                await interaction.followup.send("❌ You need to be in a voice channel to play music!")
+                return False
+            connecting_embed = discord.Embed(
+                title="🔗 Establishing Connection",
+                description=f"**Joining:** {interaction.user.voice.channel.name}\n\n🎵 Getting ready to play music...",
+                color=discord.Color.green()
+            )
+            connecting_embed.set_footer(text="✅ Connected! Ready to play")
+            await interaction.followup.send(embed=connecting_embed, ephemeral=True)
+            await interaction.user.voice.channel.connect()
+
+        return True
+
+    @app_commands.command(name="radio", description="Plays a song and similar ones after it")
+    @app_commands.describe(song="A YouTube song URL, or a song name to search for")
+    async def radio(self, interaction: discord.Interaction, song: str):
+        """Queue a song and similar ones."""
+        if not interaction.user.voice:
+            return await interaction.response.send_message('❌ You need to be in a voice channel to play music!', ephemeral=True)
+        if await self.join(interaction):
+            await self.queue_radio(interaction, song)
 
     @app_commands.command(name="skip", description="Skips the song")
     async def skip(self, interaction: discord.Interaction):
