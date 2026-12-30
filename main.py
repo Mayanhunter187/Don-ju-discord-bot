@@ -2,11 +2,13 @@ import discord
 from discord.ext import commands
 from discord import app_commands
 import asyncio
+import importlib
 import logging
 import math
 import os
 import signal
 import socket
+import subprocess
 import sys
 import time
 from dotenv import load_dotenv
@@ -16,6 +18,7 @@ import metrics
 from kube import KubeClient
 from leader import LeaderElector
 from state import StateStore
+import youtube
 
 # Load environment variables
 load_dotenv()
@@ -32,12 +35,42 @@ logging.basicConfig(
 )
 log = logging.getLogger('don-ju')
 
+class CommandTree(app_commands.CommandTree):
+    async def interaction_check(self, interaction):
+        # During a handover both replicas are connected and get every command;
+        # only the active one answers
+        return self.client.active.is_set()
+
 class MusicBot(commands.Bot):
     def __init__(self, state_store):
         # Slash commands only, so no message content intent and no text prefix
-        super().__init__(command_prefix=commands.when_mentioned, intents=discord.Intents.default())
+        super().__init__(command_prefix=commands.when_mentioned, intents=discord.Intents.default(),
+                         tree_cls=CommandTree)
         self.state_store = state_store
         self.sync_task = None
+        self.start_task = None
+        self.active = asyncio.Event()  # set while this replica is the one in charge
+        self.warmed_up = False  # connected before taking over, so playback barely stops
+
+    def connect_to_discord(self):
+        """Log in, in the background, unless that was already started."""
+        if self.start_task is None:
+            self.start_task = asyncio.create_task(self.start(TOKEN))
+        return self.start_task
+
+    async def warm_up(self):
+        """Get ready to take over while the leader still plays: log in and fetch the songs."""
+        started = time.monotonic()
+        self.warmed_up = True
+        start_task = self.connect_to_discord()
+        ready = asyncio.create_task(self.wait_until_ready())
+        await asyncio.wait({start_task, ready}, return_when=asyncio.FIRST_COMPLETED)
+        if start_task.done():
+            ready.cancel()
+            await start_task  # raises what went wrong
+            raise RuntimeError("Disconnected while getting ready")
+        await self.get_cog('Music').preload()
+        log.info(f"Ready to take over after {time.monotonic() - started:.1f}s")
 
     async def setup_hook(self):
         # Load extensions
@@ -117,6 +150,16 @@ async def heartbeat():
             pass
         await asyncio.sleep(5)
 
+def self_check():
+    """Fail now if this version can't work. A pod that fails never becomes ready,
+    so the rollout stops there and the old version keeps playing."""
+    for name in ('cogs.music', 'cogs.help'):
+        importlib.import_module(name)
+    discord.opus.Encoder()
+    for command in (['ffmpeg', '-version'], ['node', '--version'], [sys.executable, youtube.__file__]):
+        subprocess.run(command, input=b'["version"]', check=True, capture_output=True, timeout=20)
+    log.info("Self-check passed")
+
 async def main():
     """Run the bot. In the cluster, only the replica holding the lease connects
     to Discord; the others wait as hot standbys."""
@@ -124,34 +167,46 @@ async def main():
     stop = asyncio.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
+    if kube:
+        self_check()  # before the heartbeat, which makes the pod ready
     heartbeat_task = asyncio.create_task(heartbeat())
     start_http_server(METRICS_PORT)
     metrics.DISCORD_LATENCY.set_function(lambda: bot.latency if math.isfinite(bot.latency) else 0)
 
     elector = None
     try:
-        if kube:
-            elector = LeaderElector(kube, LEASE_NAME, socket.gethostname())
-            log.info(f"Standby: waiting for lease {LEASE_NAME}")
-            acquire = asyncio.create_task(elector.acquire())
-            stopped = asyncio.create_task(stop.wait())
-            await asyncio.wait({acquire, stopped}, return_when=asyncio.FIRST_COMPLETED)
-            if stop.is_set():
-                acquire.cancel()
-                return
-            stopped.cancel()
-            log.info("Became leader, connecting to Discord")
-        metrics.LEADER.set(1)
         async with bot:
-            running = {asyncio.create_task(bot.start(TOKEN)), asyncio.create_task(stop.wait())}
+            if kube:
+                elector = LeaderElector(kube, LEASE_NAME, socket.gethostname(), on_handover=bot.warm_up)
+                log.info(f"Standby: waiting for lease {LEASE_NAME}")
+                acquire = asyncio.create_task(elector.acquire())
+                stopped = asyncio.create_task(stop.wait())
+                await asyncio.wait({acquire, stopped}, return_when=asyncio.FIRST_COMPLETED)
+                if stop.is_set():
+                    acquire.cancel()
+                    return
+                stopped.cancel()
+                log.info("Became leader" if bot.warmed_up else "Became leader, connecting to Discord")
+            metrics.LEADER.set(1)
+            bot.active.set()
+            running = {bot.connect_to_discord(), asyncio.create_task(stop.wait())}
             if elector:
                 running.add(asyncio.create_task(elector.hold()))
             done, pending = await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
 
             # Shutting down, lost the lease, or the bot stopped: hand over cleanly
             music = bot.get_cog('Music')
+            if elector and music and stop.is_set() and bot.start_task in pending:
+                # Keep playing until a standby has connected and has the song
+                music.save_state()
+                await music.store.flush()
+                ready = await elector.offer_handover()
+                log.info("Handing over" if ready else "No standby got ready in time, stopping anyway")
+            bot.active.clear()
             if music:
                 await music.shutdown()
+            if elector:
+                await elector.release()
             for task in pending:
                 task.cancel()
             await bot.close()

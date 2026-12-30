@@ -4,60 +4,42 @@ from discord.ext import commands
 import asyncio
 import contextlib
 import logging
-import shutil
-import tempfile
 import yt_dlp
 import os
 import json
 import re
 import random
+import sys
 import time
+import uuid
 import weakref
 from urllib.parse import parse_qs, urlsplit
 
 import metrics
 import songstore
+import youtube
 
 log = logging.getLogger(__name__)
-
-# yt-dlp options
-ytdl_format_options = {
-    'format': 'ba/b',
-    'outtmpl': 'songs/%(id)s.%(ext)s',
-    'writeinfojson': True,
-    'updatetime': False,  # mtime = download time, which cache eviction relies on
-    'restrictfilenames': True,
-    'noplaylist': True,
-    'quiet': True,
-    'noprogress': True,
-    'default_search': 'auto',
-    'source_address': '0.0.0.0',
-    # No player_client override: yt-dlp picks the YouTube clients. Forcing
-    # android,web with cookies skipped android and left web only format 18, a
-    # 360p video with 96 kbps audio, instead of 130 kbps Opus.
-    # JS challenges are solved with Node.js and the yt-dlp-ejs package
-    'js_runtimes': {
-        'node': {}
-    },
-}
-
-# A Netscape cookie file from a logged-in YouTube session. In the cluster it
-# is a read-only Secret mount that External Secrets keeps up to date.
-COOKIES_FILE = os.getenv('COOKIES_FILE_PATH', '/app/cookies.txt')
 
 # Songs always play from a file in the cache
 ffmpeg_options = {
     'options': '-vn'
 }
 
-# Only used to work out file paths; extraction gets its own instance per call
-# because YoutubeDL is not thread-safe
-ytdl = yt_dlp.YoutubeDL(ytdl_format_options)
+# Only used to work out file paths; the calls to YouTube run in youtube.py
+ytdl = yt_dlp.YoutubeDL(youtube.ytdl_format_options)
 
 # Each extraction can start a Node.js process (~200MB) to solve YouTube's JS
 # challenges. Cap how many run at once so overlapping /play requests can't
 # push the pod past its memory limit.
 ytdl_slots = asyncio.Semaphore(2)
+
+# A yt-dlp call is given up on after this many seconds
+YTDL_TIMEOUT = 180
+
+# How long a standby spends fetching songs before a handover. Shorter than
+# HANDOVER_TIMEOUT in leader.py, which also covers connecting to Discord.
+PRELOAD_TIMEOUT = 10
 
 # Keep the song cache under this size; least recently played songs go first
 CACHE_MAX_BYTES = int(os.getenv('CACHE_MAX_BYTES', 4 * 1024**3))
@@ -66,15 +48,16 @@ CACHE_TEMP_SUFFIXES = ('.part', '.ytdl', '.temp')
 # Songs longer than this are refused
 MAX_SONG_SECONDS = 600
 
-# A playlist adds at most this many songs. A few more entries are read, to make
-# up for the ones that can't be played.
+# A playlist or radio adds at most this many songs
 PLAYLIST_MAX_SONGS = 25
-PLAYLIST_READ_ENTRIES = 50
 
 # Fields of a song's info dict kept in the saved queue. The full dict is
 # hundreds of KB, too big for the ConfigMap the queue is saved to.
 STATE_SONG_KEYS = ('id', 'ext', 'title', 'webpage_url', 'duration', 'thumbnail',
-                   'uploader', 'requested_by', '_resume_position')
+                   'uploader', 'requested_by', '_resume_position', 'group', 'group_name')
+
+# Set by the bot when a song is queued, so a lookup must not overwrite them
+QUEUE_KEYS = ('requested_by', '_resume_position', 'group', 'group_name')
 
 FLAVOR_TEXTS = {
     "download": [
@@ -168,6 +151,40 @@ def playlist_songs(entries):
         })
     return songs, skipped
 
+def queue_items(songs):
+    """The queue as people see it: a list of lists of songs.
+
+    Songs added together by a playlist or radio make one item, a single song
+    is an item by itself.
+    """
+    items = []
+    for song in songs:
+        if items and song.get('group') and items[-1][0].get('group') == song['group']:
+            items[-1].append(song)
+        else:
+            items.append([song])
+    return items
+
+def item_key(item):
+    """Names a queue item, so it's still the right one if the queue has moved on."""
+    song = item[0]
+    return f"group:{song['group']}" if song.get('group') else f"song:{song.get('id')}"
+
+def item_title(item):
+    song = item[0]
+    if not song.get('group'):
+        return song.get('title') or 'Unknown Title'
+    return f"{song.get('group_name') or 'Playlist'} ({len(item)} song{'s' if len(item) != 1 else ''})"
+
+def find_item(items, choice):
+    """The queue item a /remove argument means: a key, or the number shown by /queue."""
+    for item in items:
+        if item_key(item) == choice:
+            return item
+    if choice.strip().isdecimal() and 1 <= int(choice) <= len(items):
+        return items[int(choice) - 1]
+    return None
+
 def cache_stats():
     """Return (total bytes, number of songs) in the cache."""
     total = songs = 0
@@ -198,54 +215,37 @@ def read_info(video_id):
     except (OSError, ValueError):
         return None
 
-@contextlib.contextmanager
-def _ytdl():
-    """A YoutubeDL with its own copy of the cookie file.
+async def _run_youtube(call, *args):
+    """Run one of youtube.py's calls in its own process.
 
-    yt-dlp writes cookies back when it closes, which a read-only mount can't
-    take, and a fresh copy per call picks up refreshed cookies without a restart.
+    yt-dlp is CPU-heavy Python. In a thread it holds up the thread that sends
+    the audio, which then sends frames late and the song stutters.
     """
-    opts = dict(ytdl_format_options)
-    cookies = None
-    if os.path.exists(COOKIES_FILE):
-        fd, cookies = tempfile.mkstemp(suffix='.txt')
-        os.close(fd)
-        shutil.copyfile(COOKIES_FILE, cookies)
-        opts['cookiefile'] = cookies
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable, youtube.__file__, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
     try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
-            yield ydl
+        async with asyncio.timeout(YTDL_TIMEOUT):
+            out, _ = await proc.communicate(json.dumps([call, *args]).encode())
+    except TimeoutError:
+        raise RuntimeError("YouTube took too long to answer") from None
     finally:
-        if cookies:
-            os.unlink(cookies)
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+    try:
+        reply = json.loads(out)
+    except ValueError:
+        raise RuntimeError(f"yt-dlp stopped unexpectedly (exit code {proc.returncode})") from None
+    if 'error' in reply:
+        raise RuntimeError(reply['error'])
+    return reply['result']
 
-def _run_ytdl(url, kwargs):
-    with _ytdl() as ydl:
-        data = ydl.extract_info(url, **kwargs)
-        # Search results can be a lazy generator; resolve it while ydl is open
-        if data and 'entries' in data:
-            data['entries'] = list(data['entries'])
-        return data
-
-def _read_playlist(url):
-    # No cookies: with them, anyone could list the account's private playlists
-    opts = dict(ytdl_format_options, extract_flat='in_playlist', noplaylist=False,
-                playlistend=PLAYLIST_READ_ENTRIES, writeinfojson=False)
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        data = ydl.extract_info(url, download=False)
-        data['entries'] = [entry for entry in data.get('entries') or [] if entry]
-        return data
-
-def _download_from_info(info):
-    with _ytdl() as ydl:
-        ydl.process_ie_result(info, download=True)
-
-async def _in_slot(kind, func, *args):
-    """Run a yt-dlp call off the event loop, at most ytdl_slots at a time."""
+async def _in_slot(kind, call, *args):
+    """Run a yt-dlp call, at most ytdl_slots at a time."""
     async with ytdl_slots:
         start = time.monotonic()
         try:
-            result = await asyncio.get_running_loop().run_in_executor(None, func, *args)
+            result = await _run_youtube(call, *args)
         except Exception:
             metrics.YTDL_CALLS.labels(kind, 'error').inc()
             raise
@@ -261,11 +261,11 @@ async def extract_info(url, **kwargs):
         kind = 'extract_download'
     else:
         kind = 'extract'
-    return await _in_slot(kind, _run_ytdl, url, kwargs)
+    return await _in_slot(kind, 'extract', url, kwargs)
 
 async def playlist_info(url):
     """List a playlist's songs without looking each one up."""
-    return await _in_slot('playlist', _read_playlist, url)
+    return await _in_slot('playlist', 'playlist', url)
 
 async def song_info(url):
     """Look a song up without downloading it."""
@@ -285,7 +285,7 @@ async def download(info):
     """
     if info.get('formats'):
         try:
-            await _in_slot('download', _download_from_info, dict(info))
+            await _in_slot('download', 'download', info)
             return
         except Exception as e:
             log.info("Download from queued info failed (%s), extracting again", e)
@@ -310,7 +310,7 @@ class YTDLSource(discord.PCMVolumeTransformer):
         check_length(data)
         options = dict(ffmpeg_options)
         if seek_offset > 0:
-            options['before_options'] = f"-ss {int(seek_offset)}"
+            options['before_options'] = f"-ss {seek_offset:.1f}"
         return cls(discord.FFmpegPCMAudio(ytdl.prepare_filename(data), **options),
                    data=data, is_cached=is_cached, origin=origin)
 
@@ -327,9 +327,10 @@ class MusicPlayer:
         self.playback_start_time = None  # Track when playback started
         self.seek_position = 0  # Position to seek to when resuming (in seconds)
         self.resumed_from_state = False  # set when the queue was restored after a restart
+        self.quiet_start = False  # set after a live handover: nobody needs to hear about it
         self.save_task = None  # Saves state every 10s while a song plays
 
-        self.bot.loop.create_task(self.player_loop())
+        self.task = self.bot.loop.create_task(self.player_loop())
 
     async def player_loop(self):
         await self.bot.wait_until_ready()
@@ -344,12 +345,13 @@ class MusicPlayer:
             except TimeoutError:
                 return self.destroy(self.guild)
 
+            # Only the first song after a restart starts partway in
+            start_at, self.seek_position = self.seek_position, 0
             try:
                 # Local cache, then the shared song store, then YouTube
                 origin = await self.bot.get_cog("Music").fetch_song(song)
                 source = YTDLSource.create_from_data(song, is_cached=origin != 'download',
-                                                     seek_offset=self.seek_position, origin=origin)
-                self.seek_position = 0
+                                                     seek_offset=start_at, origin=origin)
             except ValueError as e:
                 await self.channel.send(f"{e}")
                 continue
@@ -367,7 +369,7 @@ class MusicPlayer:
                         log.debug(f"Player error: {error}")
                     self.bot.loop.call_soon_threadsafe(self.next.set)
 
-                self.playback_start_time = time.time()
+                self.playback_start_time = time.time() - start_at
                 self.guild.voice_client.play(source, after=after_callback)
                 metrics.SONGS_PLAYED.labels(source.origin).inc()
 
@@ -389,7 +391,9 @@ class MusicPlayer:
                     embed.set_footer(text=f"🔄 Resumed after bot restart at {fmt_duration(resume_position)}")
                 self.resumed_from_state = False
 
-                await self.channel.send(embed=embed)
+                if not self.quiet_start:
+                    await self.channel.send(embed=embed)
+                self.quiet_start = False
 
                 # Save the queue and position every 10 seconds while the song plays
                 async def periodic_save():
@@ -485,10 +489,33 @@ class Music(commands.Cog):
             self.store_task.cancel()
 
     async def shutdown(self):
-        """Save the queue for whichever replica takes over, then stop saving."""
+        """Save the queue for whichever replica takes over, then leave voice.
+
+        Leaving comes before the lease is released: Discord allows a bot one
+        voice connection per server, and two replicas would fight over it.
+        """
         self.save_state()
         self.frozen = True
-        await self.store.flush()
+        for player in self.players.values():
+            player.task.cancel()
+        await asyncio.gather(self.store.flush(), *(self.leave_voice(vc) for vc in list(self.bot.voice_clients)))
+
+    async def leave_voice(self, vc):
+        try:
+            async with asyncio.timeout(3):
+                await vc.disconnect(force=True)
+        except Exception as e:
+            log.warning(f"Error leaving voice: {e!r}")
+
+    async def preload(self):
+        """Before taking over: put the playing song and the next one in this replica's cache."""
+        try:
+            async with asyncio.timeout(PRELOAD_TIMEOUT):
+                for data in (await self.store.load()).values():
+                    for song in data['queue'][:2]:
+                        await self.prefetch(song)
+        except Exception as e:
+            log.warning(f"Could not get the songs ready before taking over: {e!r}")
 
     async def fetch_song(self, info):
         """Make sure a song's audio is in the local cache, and say where it came from.
@@ -523,8 +550,7 @@ class Music(commands.Cog):
         if not data or not data.get('ext'):
             data = await song_info(song['webpage_url'])
         check_length(data)
-        # Keep who asked for it and where to resume
-        song.update({k: v for k, v in data.items() if k not in ('requested_by', '_resume_position')})
+        song.update({k: v for k, v in data.items() if k not in QUEUE_KEYS})
 
     async def _fetch_song(self, info):
         filename = ytdl.prepare_filename(info)
@@ -620,7 +646,7 @@ class Music(commands.Cog):
             if player.current:
                 current = trim_song(player.current.data)
                 elapsed = time.time() - player.playback_start_time if player.playback_start_time else 0
-                current['_resume_position'] = int(elapsed)
+                current['_resume_position'] = round(elapsed, 1)
                 queue_list.append(current)
             queue_list.extend(trim_song(song) for song in player.queue._queue)
 
@@ -664,6 +690,11 @@ class Music(commands.Cog):
                     await player.queue.put(song)
                 # The first song was playing; pick it up where it was
                 player.seek_position = queue[0].get('_resume_position', 0)
+                if self.bot.warmed_up:
+                    # A live handover is a short gap in the song; don't announce it
+                    player.quiet_start = True
+                    log.info(f"Took over {len(queue)} song(s) in {guild.name}")
+                    continue
                 player.resumed_from_state = True
 
                 # Up to 10 songs, the first with where it resumes
@@ -712,6 +743,8 @@ class Music(commands.Cog):
         # on_ready fires again on every gateway reconnect; only restore once
         if not self.state_loaded:
             self.state_loaded = True
+            # During a handover this replica connects before it's in charge
+            await self.bot.active.wait()
             await self.load_state()
 
     def get_player(self, interaction):
@@ -814,6 +847,7 @@ class Music(commands.Cog):
             return
 
         await self.queue_songs(interaction, songs, title="📃 Playlist Queued",
+                               name=f"📃 {data.get('title') or 'Playlist'}",
                                description=f"**{link(shorten(data.get('title') or 'Playlist', 200), data.get('webpage_url'))}**",
                                skipped=skipped, total=data.get('playlist_count'))
 
@@ -847,15 +881,16 @@ class Music(commands.Cog):
             return
         seed = next((entry for entry in data['entries'] if entry.get('id') == video_id), {})
         name = shorten(seed.get('title') or data.get('title') or 'that song', 200)
-        await self.queue_songs(interaction, songs, title="📻 Radio Queued",
+        await self.queue_songs(interaction, songs, title="📻 Radio Queued", name=f"📻 {name}",
                                description=f"Songs like **{link(name, url)}**", skipped=skipped)
 
-    async def queue_songs(self, interaction, songs, *, title, description, skipped, total=None):
-        """Queue several songs at once and announce them in one message."""
+    async def queue_songs(self, interaction, songs, *, title, name, description, skipped, total=None):
+        """Queue several songs as one group and announce them in one message."""
         player = self.get_player(interaction)
         was_empty = player.queue.empty()
+        group = uuid.uuid4().hex[:8]
         for song in songs:
-            song['requested_by'] = interaction.user.name
+            song.update(requested_by=interaction.user.name, group=group, group_name=shorten(name, 80))
             player.queue.put_nowait(song)
         # A song already playing has nothing after it to prefetch until now
         if player.current and was_empty:
@@ -1031,6 +1066,52 @@ class Music(commands.Cog):
         embed.set_footer(text="▶️ Playing next song now" if queue_size > 0 else "Queue is now empty")
         await interaction.response.send_message(embed=embed)
 
+    def remove_item(self, player, item):
+        """Take an item's songs out of the queue. True if it's a group whose song is
+        playing, which should then be skipped too."""
+        removed = {id(song) for song in item}
+        kept = [song for song in player.queue._queue if id(song) not in removed]
+        player.queue._queue.clear()
+        player.queue._queue.extend(kept)
+        # What was going to play next may have changed
+        if player.current:
+            self.prefetch_next(player)
+        group = item[0].get('group')
+        return bool(group and player.current and player.current.data.get('group') == group)
+
+    @app_commands.command(name="remove", description="Removes a song, or a whole playlist or radio, from the queue")
+    @app_commands.describe(item="What to remove: pick from the list, or type its number from /queue")
+    async def remove(self, interaction: discord.Interaction, item: str):
+        """Remove one item from the queue."""
+        player = self.players.get(interaction.guild.id)
+        songs = find_item(queue_items(player.queue._queue), item) if player else None
+        if not songs:
+            return await interaction.response.send_message("❌ That isn't in the queue. Use `/queue` to see what is.", ephemeral=True)
+
+        vc = interaction.guild.voice_client
+        title = item_title(songs)
+        skip = self.remove_item(player, songs)
+        if skip and vc:
+            vc.stop()
+        self.save_state()
+
+        embed = discord.Embed(title="🗑️ Removed from Queue", description=f"**{title}**", color=discord.Color.orange())
+        embed.add_field(name="👤 Removed By", value=interaction.user.mention, inline=True)
+        embed.add_field(name="📋 Songs in Queue", value=f"{player.queue.qsize()} remaining", inline=True)
+        if skip:
+            embed.set_footer(text="⏭️ Its current song was skipped too")
+        await interaction.response.send_message(embed=embed)
+
+    @remove.autocomplete('item')
+    async def remove_choices(self, interaction: discord.Interaction, current: str):
+        player = self.players.get(interaction.guild.id)
+        choices = []
+        for i, item in enumerate(queue_items(player.queue._queue) if player else [], 1):
+            label = shorten(f"{i}. {item_title(item)}", 100)
+            if current.lower() in label.lower():
+                choices.append(app_commands.Choice(name=label, value=item_key(item)))
+        return choices[:25]  # Discord's limit
+
     @app_commands.command(name="stop", description="Stops the song and clears the queue")
     async def stop(self, interaction: discord.Interaction):
         """Stops playing song and clears the queue."""
@@ -1078,12 +1159,18 @@ class Music(commands.Cog):
 
         if upcoming:
             fmt += "**Up Next:**\n"
-        for i, song in enumerate(upcoming):
-            total_duration += song.get('duration') or 0
-            title = shorten(song.get('title', 'Unknown Title'), 48)
-            line = f"`{i + 1}.` [{title}]({song.get('webpage_url', '')}) • `{fmt_duration(song.get('duration'))}`\n"
+        total_duration += sum(song.get('duration') or 0 for song in upcoming)
+        items = queue_items(upcoming)
+        for i, item in enumerate(items):
+            song = item[0]
+            title = link(shorten(song.get('title') or 'Unknown Title', 48), song.get('webpage_url'))
+            if song.get('group'):
+                length = fmt_duration(sum(s.get('duration') or 0 for s in item))
+                line = f"`{i + 1}.` **{item_title(item)}** • `{length}`\n-# Next: {title}\n"
+            else:
+                line = f"`{i + 1}.` {title} • `{fmt_duration(song.get('duration'))}`\n"
             if len(fmt) + len(line) > 3800:  # Leave room for footer
-                fmt += f"\n*...and {len(upcoming) - i} more*"
+                fmt += f"\n*...and {len(items) - i} more*"
                 break
             fmt += line
 

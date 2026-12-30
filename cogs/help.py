@@ -52,6 +52,7 @@ class Help(commands.Cog):
             # Queue Management
             queue_cmds = [
                 ("queue", "View the current song queue"),
+                ("remove", "Remove a song, or a whole playlist or radio, from the queue"),
                 ("cache", "View cache statistics and the largest cached songs")
             ]
             queue_text = "\n".join([f"`/{cmd}` - {desc}" for cmd, desc in queue_cmds])

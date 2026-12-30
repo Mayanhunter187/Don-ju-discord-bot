@@ -13,6 +13,7 @@ downloaded once and cached on disk, and the queue survives restarts.
 | `/skip` | Skip to the next song |
 | `/stop` | Stop playback and clear the queue |
 | `/queue` | Show the queue |
+| `/remove <item>` | Remove a song from the queue. A playlist or radio counts as one item; if one of its songs is playing, that is skipped too. |
 | `/cache` | Show cache size and the largest cached songs |
 | `/sync` | Clear guild-specific commands (admin only) |
 | `/help` | List commands |
@@ -65,11 +66,15 @@ take effect without a restart:
 ### High availability
 
 Two replicas run on different nodes. Only the one holding the `don-ju-leader`
-Lease connects to Discord; the other waits as a hot standby.
+Lease plays; the other waits as a hot standby.
 
-- On a rollout or node drain, the leader saves the queue, disconnects and
-  releases the lease. The standby takes over within a couple of seconds and
-  resumes the current song where it left off.
+- A new version checks itself (its code loads, and ffmpeg, Node.js and Opus work)
+  before its pod becomes ready. If that fails the rollout stops, and the old
+  version keeps playing.
+- On a rollout or node drain, the leader keeps playing while the standby connects
+  to Discord and fetches the current song. Then they swap, with a short gap in the
+  song. If no standby is ready within 20 seconds, the leader saves the queue and
+  stops anyway, and the standby resumes a few seconds later.
 - If the leader's node dies, the standby takes over once the lease expires
   (30 seconds).
 
