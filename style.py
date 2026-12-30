@@ -27,7 +27,10 @@ LOOK = {
     'skip': ('⏭️', AMBER), 'remove': ('🗑️', AMBER), 'stop': ('⏹️', RED), 'error': ('❌', RED), 'mic_off': ('🔇', GREY),
     # Animated, for while people wait
     'searching': ('🔍', BLUE), 'tuning': ('📻', TEAL), 'loading': ('🎶', VIOLET),
+    'bar_start': ('▬', None), 'bar_full': ('▬', None), 'bar_knob': ('🔘', None),
+    'bar_empty': ('▬', None), 'bar_end': ('▬', None),
 }
+BAR_LENGTH = 12
 PANEL_TEXT = 3900  # Discord allows 4000 characters of text on a panel
 # Unlike a card, a panel notifies the people it mentions
 NO_MENTIONS = discord.AllowedMentions.none()
@@ -88,6 +91,13 @@ def panel(embed, *rows):
     # Kept out of discord.py's memory: PlayerButtons answers for the buttons on every panel
     view.stop()
     return view
+
+def progress_bar(position, duration):
+    knob = min(int(position / duration * BAR_LENGTH), BAR_LENGTH - 1) if duration else 0
+    names = ['bar_full' if i < knob else 'bar_empty' for i in range(BAR_LENGTH)]
+    names[0], names[-1] = 'bar_start', 'bar_end'
+    names[knob] = 'bar_knob'
+    return ''.join(icon(name) for name in names)
 
 async def load_icons(client):
     """Find the bot's icons on Discord, uploading the ones that aren't there yet."""

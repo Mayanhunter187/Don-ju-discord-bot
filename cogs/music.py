@@ -2,6 +2,7 @@ import discord
 from discord import app_commands, ui
 from discord.ext import commands
 import asyncio
+import functools
 import itertools
 import contextlib
 import difflib
@@ -27,7 +28,7 @@ from genres import find_genre, without_genre
 from phrases import new_volume, seek_target, skip_count
 from playercard import PlayerButtons, player_rows
 from stats import Stats
-from style import NO_MENTIONS, card, decorate, err, icon, meta, panel
+from style import NO_MENTIONS, card, decorate, err, icon, meta, panel, progress_bar
 
 log = logging.getLogger(__name__)
 
@@ -84,6 +85,7 @@ STATE_SONG_KEYS = ('id', 'ext', 'title', 'webpage_url', 'duration', 'thumbnail',
 SKIPPED_SHOWN = 3
 IDLE_SECONDS = 300  # leave voice after this long with nothing playing, or with nobody there
 IDLE_CHECK_SECONDS = 15
+TICK_TRIES = 5  # failures in a row before the progress bar stands still
 HISTORY_SONGS = 20  # how far /back goes
 UP_NEXT_SHOWN = 3  # queue items on the player card
 NOTE_SECONDS = 60  # how long the player card says what someone just did
@@ -336,10 +338,15 @@ def info_file(video_id):
 def read_info(video_id):
     """A cached song's info.json, or None if it's missing or unreadable."""
     try:
-        with open(info_file(video_id)) as f:
-            return json.load(f)
+        path = os.path.abspath(info_file(video_id))
+        return _read_info(path, os.stat(path).st_mtime_ns)
     except (OSError, ValueError):
         return None
+
+@functools.lru_cache(maxsize=4)  # the player card needs it every second
+def _read_info(path, changed):
+    with open(path) as f:
+        return json.load(f)
 
 def song_facts(song):
     """What YouTube says about a song. A queue restored after a restart doesn't keep it, the song's info.json does."""
@@ -513,6 +520,7 @@ class MusicPlayer:
         self.card_about = None  # what the card shows; something else gets a new card
         self.dropped = []  # what the last skip, stop, clear or remove took out, for /undo
         self.active_at = time.monotonic()  # when it was last playing to someone
+        self.tick_task = None  # Moves the card's progress bar every second
         self.save_task = None  # Saves state every 10s while a song plays
 
         self.card = None  # the player card's message
@@ -634,6 +642,9 @@ class MusicPlayer:
                 if self.save_task:
                     self.save_task.cancel()
                 self.save_task = self.bot.loop.create_task(periodic_save())
+                if self.tick_task:
+                    self.tick_task.cancel()
+                self.tick_task = self.bot.loop.create_task(self.tick(source))
 
                 # Get the next song ready while this one plays
                 self.music.prefetch_next(self)
@@ -715,9 +726,31 @@ class MusicPlayer:
                     await old.delete()
         self.music.save_state()
 
+    async def tick(self, source):
+        """Move the player card's progress bar every second while this song plays.
+
+        Discord allows about 5 edits in 5 seconds; discord.py waits when it's too many, and the bar catches up.
+        """
+        failed = 0
+        while failed < TICK_TRIES and self.current is source and source.duration:
+            # On the second, so the time doesn't skip
+            await asyncio.sleep(1.02 - self.position() % 1)
+            if self.current is not source or self.paused or not self.card or self.card_lock.locked():
+                continue
+            try:
+                async with self.card_lock:
+                    embed, rows = self.music.player_card(self)
+                    await self.card.edit(view=panel(embed, *rows), allowed_mentions=NO_MENTIONS)
+                failed = 0
+            except discord.NotFound:
+                break  # someone removed it; the next change brings it back
+            except Exception as e:
+                failed += 1
+                log.warning(f"Could not move the progress bar: {e!r}")
+
     async def close(self, why):
         """Stop for good. The player card ends up saying why."""
-        for task in (self.task, self.save_task, self.refresh_task):
+        for task in (self.task, self.save_task, self.tick_task, self.refresh_task):
             if task:
                 task.cancel()
         if self.note_timer:
@@ -1137,22 +1170,20 @@ class Music(commands.Cog):
                         "Say **\"Don'Ju, play\"** and a song name, or use `/play`." if listening else "Add something with `/play` or `/radio`.",
                         note), rows
 
-        length = None
+        bar = None
         if source.duration:
-            total = fmt_duration(source.duration)
-            # Discord counts this down by itself, so the card needs no updates for it
-            length = (f"At {fmt_duration(min(player.position(), source.duration))} of {total}" if player.paused else
-                      f"{total}  •  ends <t:{round(time.time() + source.duration - player.position())}:R>")
+            bar = (f"{progress_bar(player.position(), source.duration)}  "
+                   f"`{fmt_duration(min(player.position(), source.duration))} / {fmt_duration(source.duration)}`")
         waiting = player.queue._queue
         coming = [f"• {discord.utils.escape_markdown(shorten(song.get('title') or 'Unknown Title', 60))}"
                   for song in itertools.islice(waiting, UP_NEXT_SHOWN)]
         if coming:
             more = len(waiting) - len(coming)
             coming = ["**Up next**", *coming, more > 0 and f"-# and {more} more"]
-        below = [line for line in (note, status, *coming) if line]
+        below = [line for line in (bar, note, status, *(['---', *coming] if coming else [])) if line]
         queued = queued_by(source.data)
         return card('pause' if player.paused else 'play', "Paused" if player.paused else "Now playing",
-                    f"**{link(shorten(source.title, 100), source.webpage_url)}**", artist_line(source.data), length,
+                    f"**{link(shorten(source.title, 100), source.webpage_url)}**", artist_line(source.data),
                     song_stats(source.data, self.stats.plays(source.data.get('id'))), queued and f"-# {queued}",
                     below and '---', *below, image=source.thumbnail), rows
 

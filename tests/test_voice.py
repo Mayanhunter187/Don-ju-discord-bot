@@ -1,5 +1,4 @@
 import asyncio
-import re
 import struct
 from types import SimpleNamespace
 
@@ -444,7 +443,7 @@ async def test_skip_a_playlist_or_everything(room):
 
 async def test_playing_and_queue(room):
     assert 'Now playing' in await say(room, "Don'Ju, what's playing?")
-    assert room.player.card.text.startswith('### ▶️ Now playing\n**[Now](u)**') and re.search(r'^1:00  •  ends <t:\d+:R>$', room.player.card.text, re.MULTILINE)
+    assert room.player.card.text.startswith('### ▶️ Now playing\n**[Now](u)**') and '`0:20 / 1:00`' in room.player.card.text
     text = await say(room, "Don'Ju, show the queue")
     assert 'Bee (2 songs)' in text and '5 songs' in text
 
@@ -609,7 +608,7 @@ async def test_pause_keeps_the_position(room):
     room.player.paused_at -= 5
     assert room.player.paused and room.player.position() == pytest.approx(15, abs=1)
     text = room.music.player_card(room.player)[0].description
-    assert '### ⏸️ Paused' in text and 'At 0:15 of 1:00' in text and '<t:' not in text
+    assert '### ⏸️ Paused' in text and '`0:15 / 1:00`' in text
     assert 'paused already' in await say(room, "Don'Ju, pause")
     await say(room, "Don'Ju, resume")
     assert not room.player.paused and room.player.position() == pytest.approx(15, abs=1)
@@ -769,6 +768,34 @@ async def test_one_player_card(room):
     assert 'Nothing is playing' in embed.description and [b.name for row in rows for b in row] == ['listen']
     room.player.dropped = [song('x')]
     assert [b.name for row in room.music.player_card(room.player)[1] for b in row] == ['undo', 'listen']
+
+async def test_the_bar_moves_every_second(room):
+    await room.player.show_card()
+    card, seen = room.player.card, []
+    edit = card.edit
+
+    async def count(**kwargs):
+        await edit(**kwargs)
+        seen.append(card.text.split('`')[1])
+
+    card.edit = count
+    task = asyncio.create_task(room.player.tick(room.player.current))
+    await asyncio.sleep(2.6)
+    first, second = (int(text.split(' /')[0][-2:]) for text in seen[:2])
+    assert second == first + 1 and len(seen) in (2, 3)
+    room.player.pause()
+    amount = len(seen)
+    await asyncio.sleep(1.2)
+    assert len(seen) == amount
+    room.player.resume()
+
+    # It stands still when the card is gone, and never posts one
+    async def gone(**kwargs):
+        raise discord.NotFound(SimpleNamespace(status=404, reason='Not Found'), 'no')
+
+    card.edit = gone
+    await asyncio.wait_for(task, 3)
+    assert room.channel.messages == [card]
 
 async def test_a_note_goes_off_the_card_again(room, monkeypatch):
     monkeypatch.setattr(music, 'NOTE_SECONDS', -0.9)
@@ -1105,3 +1132,10 @@ async def test_icons_are_uploaded_once(monkeypatch):
     assert len(emojis) == len(style.LOOK)
     assert style.icon('skip').startswith('<:dj_skip_')
     assert style.decorate('📻 Bee').startswith('<:dj_radio_')
+
+@pytest.mark.parametrize('position, knob', [(0, 0), (50, 6), (100, 11), (400, 11)])
+def test_progress_bar(monkeypatch, position, knob):
+    monkeypatch.setattr(style, 'uploaded', {name: f'[{name}]' for name in style.LOOK})
+    parts = style.progress_bar(position, 100).strip('[]').split('][')
+    assert len(parts) == style.BAR_LENGTH
+    assert parts.index('bar_knob') == knob
