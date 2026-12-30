@@ -6,6 +6,7 @@ emojis are used.
 """
 import hashlib
 import logging
+import re
 from pathlib import Path
 
 import discord
@@ -47,13 +48,17 @@ def icon(name):
 def err(text):
     return f"{icon('error')} {text}"
 
+def escape(text):
+    """Show a title as it is: no bold, links or anything else from the stars and brackets in it."""
+    return re.sub(r'([\\*_~`|\[\]])', r'\\\1', text)
+
 def decorate(title):
     """Queue groups are stored with a plain 📻 or 📃 in front; show the bot's icon instead."""
     for name in ('radio', 'playlist'):
         plain = LOOK[name][0]
         if title.startswith(plain):
-            return icon(name) + title.removeprefix(plain)
-    return title
+            return icon(name) + escape(title.removeprefix(plain))
+    return escape(title)
 
 def meta(*parts):
     """The small grey line under a card's text. Empty parts are left out."""
@@ -72,7 +77,7 @@ def card(name, heading, *lines, thumbnail=None, image=None):
 
 def panel(embed, *rows):
     """A card as one of Discord's panels, which can hold buttons. A line of --- becomes a divider, a picture goes above the first."""
-    text = embed.description or ''
+    text = '\n'.join([embed.description or '', *(f"\n**{field.name}**\n{field.value}" for field in embed.fields)])
     if len(text) > PANEL_TEXT:
         text = text[:PANEL_TEXT].rsplit('\n', 1)[0] + '\n...'
     first, *others = text.split('\n---\n')
@@ -91,6 +96,15 @@ def panel(embed, *rows):
     # Kept out of discord.py's memory: PlayerButtons answers for the buttons on every panel
     view.stop()
     return view
+
+async def reply(interaction, embed, **kwargs):
+    """Answer a command with a card. Voice control and the player card's buttons put it on their own card."""
+    if getattr(interaction, 'by_voice', False) or getattr(interaction, 'by_button', False):
+        await interaction.response.send_message(embed=embed, **kwargs)
+    elif interaction.response.is_done():
+        await interaction.followup.send(view=panel(embed), allowed_mentions=NO_MENTIONS, **kwargs)
+    else:
+        await interaction.response.send_message(view=panel(embed), allowed_mentions=NO_MENTIONS, **kwargs)
 
 def progress_bar(position, duration):
     knob = min(int(position / duration * BAR_LENGTH), BAR_LENGTH - 1) if duration else 0

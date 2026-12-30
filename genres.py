@@ -10,7 +10,7 @@ Electronic/electronica, Emo, Eurodance, Folk, Funk, Gangsta rap, Garage/uk garag
 Hard rock, Hardstyle, Heavy metal, Hip hop, House, Hyperpop, Indie, Indie folk, Indie pop, Indie rock, Industrial, J-pop, Jazz,
 Jungle, K-pop, Latin, Lo-fi/low fi/lofi hip hop, Melodic dubstep, Merengue, Metal, Metalcore, Motown, New wave, Nu metal/new metal,
 Opera, Phonk/funk phonk, Pop, Pop punk, Post-rock, Progressive house, Progressive rock/prog rock, Psychedelic rock, Psytrance, Punk/punk rock,
-R&B/r and b/rhythm and blues, Rap, Reggae/reggie, Reggaeton, Riddim, Rock, Rock and roll/rock n roll, Rockabilly, Salsa, Samba, Shoegaze,
+R&B/r and b/rhythm and blues, Rap, Reggae/reggie/rege/regge/reggay/regay/rekay/reggaeh, Reggaeton, Riddim, Rock, Rock and roll/rock n roll, Rockabilly, Salsa, Samba, Shoegaze,
 Ska, Soul, Southern rock, Surf rock, Swing, Synthwave, Synth-pop, Techno, Thrash metal, Trance, Trap, Trip hop, Vaporwave
 """
 

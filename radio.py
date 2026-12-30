@@ -25,7 +25,7 @@ def plain(text):
     return re.sub(r'[\W_]+', '', text or '').lower()
 
 def artist_of(song):
-    return (song.get('channel') or song.get('uploader') or '').removesuffix(' - Topic')
+    return (song.get('channel') or song.get('uploader') or '').removesuffix(' - Topic').removesuffix('VEVO')
 
 def title_key(song):
     """The same for another upload of a song: without the artist in front and "(Official Video)"."""

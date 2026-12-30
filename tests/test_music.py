@@ -374,8 +374,12 @@ class FakeResponse:
     def __init__(self):
         self.embed = self.content = None
 
-    async def send_message(self, content=None, embed=None, ephemeral=False):
-        self.content, self.embed = content, embed
+    def is_done(self):
+        return False
+
+    async def send_message(self, content=None, view=None, ephemeral=False, allowed_mentions=None):
+        assert view is None or view.to_components() and not allowed_mentions.users
+        self.content, self.embed = content, view and types.SimpleNamespace(description=text_of(view))
 
 
 async def run_remove(songs, item, playing=None):
@@ -688,3 +692,22 @@ async def test_only_the_active_replica_answers_commands():
     assert not await main.CommandTree.interaction_check(tree, None)
     client.active.set()
     assert await main.CommandTree.interaction_check(tree, None)
+
+
+@pytest.mark.parametrize('title, channel, name, heading', [
+    ('Sublime - Pawn Shop (Official Video)', 'SublimeVEVO', 'Sublime - Pawn Shop', 'Pawn Shop'),
+    ('Better Man', 'Pepper - Topic', 'Better Man - Pepper', 'Better Man'),
+    ('Stick Figure – "Old Sunrise" (Official Music Video)', 'Stick Figure', 'Stick Figure – "Old Sunrise"', 'Old Sunrise'),
+    ('Clocks [Official 4K Video] (Live)', 'Coldplay', 'Clocks (Live) - Coldplay', 'Clocks (Live)'),
+    ('Song (feat. Someone)', 'X', 'Song (feat. Someone) - X', 'Song (feat. Someone)'),
+    ('(Official Video)', 'X', '(Official Video) - X', '(Official Video)'),
+    ('AC/DC - Thunderstruck', 'Some Label', 'AC/DC - Thunderstruck', 'AC/DC - Thunderstruck'),
+    ('Mine', None, 'Mine', 'Mine'),
+])
+def test_titles_on_cards(title, channel, name, heading):
+    song = {'title': title, 'channel': channel}
+    assert music.song_name(song) == name and music.song_heading(song) == heading
+
+
+def test_a_title_cannot_format_the_card():
+    assert music.link('a [b](c) *d*', 'u') == r'[a \[b\](c) \*d\*](u)' and music.decorate('x_y') == r'x\_y'

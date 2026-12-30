@@ -4,6 +4,7 @@ import types
 import stats
 from cogs import music
 from stats import Stats
+from tests.fakes import text_of
 
 class Store:
     def __init__(self, objects=None):
@@ -95,13 +96,13 @@ async def test_stats_card(tmp_path, monkeypatch):
         cog.stats = Stats(bot(1, [channel(5, 2)]), store)
         sent = []
 
-        async def send(embed, sent=sent):
-            sent.append(embed.description)
+        async def send(view, allowed_mentions, sent=sent):
+            sent.append(text_of(view))
 
         async def defer():
             pass
 
-        await cog.send_stats(types.SimpleNamespace(response=types.SimpleNamespace(defer=defer),
+        await cog.send_stats(types.SimpleNamespace(response=types.SimpleNamespace(defer=defer, is_done=lambda: True),
                                                    followup=types.SimpleNamespace(send=send)))
         assert '**2** listening now' in sent[0] and cached in sent[0] and '**2** servers' in sent[0]
 

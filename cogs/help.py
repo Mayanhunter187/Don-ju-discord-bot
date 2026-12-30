@@ -2,7 +2,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from style import card, err, icon
+from style import card, err, icon, reply
 
 class Help(commands.Cog):
     def __init__(self, bot):
@@ -25,7 +25,7 @@ class Help(commands.Cog):
                         params_text += f"**{param.name}**: {param.description or 'No description'}\n"
                     embed.add_field(name="Parameters", value=params_text, inline=False)
 
-                await interaction.response.send_message(embed=embed)
+                await reply(interaction, embed, ephemeral=True)
             else:
                 await interaction.response.send_message(err(f"There's no `/{command}` command."), ephemeral=True)
         else:
@@ -79,7 +79,7 @@ class Help(commands.Cog):
 
             embed.set_footer(text="/help <command> says more about one command")
 
-            await interaction.response.send_message(embed=embed)
+            await reply(interaction, embed, ephemeral=True)
 
 async def setup(bot):
     await bot.add_cog(Help(bot))

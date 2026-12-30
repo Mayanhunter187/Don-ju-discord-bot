@@ -14,9 +14,9 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from cogs.music import PLAYLIST_MAX_SONGS, by, link, shorten
+from cogs.music import PLAYLIST_MAX_SONGS, by, link, shorten, song_name
 from radio import Radio, keep, plain
-from style import card, err, icon, meta
+from style import card, err, icon, meta, reply
 
 log = logging.getLogger(__name__)
 
@@ -156,9 +156,9 @@ class Playlists(commands.Cog):
             return await self.answer(interaction, "I can't reach the place where playlists are kept. Try again in a moment.")
         shown = discord.utils.escape_markdown(name)
         more = len(songs) - SHOWN
-        await interaction.followup.send(embed=card(
+        await reply(interaction, card(
             'playlist', f"{'Made' if made else 'Saved'} {shown}",
-            *[f"• {link(shorten(song.get('title') or 'Unknown Title', 80), song.get('webpage_url'))}" for song in songs[:SHOWN]],
+            *[f"• {link(song_name(song), song.get('webpage_url'))}" for song in songs[:SHOWN]],
             more > 0 and f"-# and {more} more",
             f"Say **\"Don'Ju, play the playlist {shown}\"** or use `/playlist`.", meta(by(interaction, "Made" if made else "Saved"))))
 
@@ -192,7 +192,7 @@ class Playlists(commands.Cog):
         lines = [f"**{escape(saved['name'])}**  •  {len(saved['songs'])} songs  •  {escape(shorten(saved['by_name'], 32))}"
                  for _, saved in sorted(lists.items())]
         shown = lines[:LISTED]
-        await interaction.followup.send(embed=card(
+        await reply(interaction, card(
             'playlist', "Saved playlists", *shown, len(lines) > LISTED and f"-# and {len(lines) - LISTED} more",
             "`/playlist` plays one." if lists else "None yet. `/save` keeps what's on, `/makeplaylist` makes a new one."))
 
