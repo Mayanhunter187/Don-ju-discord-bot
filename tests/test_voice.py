@@ -11,7 +11,7 @@ import playercard
 import style
 from cogs import music, playlists, voice
 from hearing import Listener
-from phrases import new_volume, parse_command, pick_item, seek_target, skip_count
+from phrases import new_volume, parse_command, pick_item, seek_target, skip_count, song_numbers
 from speech import HINT, is_speech
 from tests.fakes import text_of
 from tests.test_stats import Store
@@ -140,6 +140,21 @@ PCM = b'\x01\x00' * 2 * hearing.FRAME_SAMPLES
     ("Don'Ju, show the playlists.", ('playlists', '')),
     ("Don'Ju, play more stick figure.", ('more', 'stick figure')),
     ("Don'Ju, less Sublime.", ('less', 'Sublime')),
+    ("Don'Ju, skip song 3.", ('skip', 'song 3')),
+    ("Don'Ju, skip song number three please.", ('skip', 'song number three')),
+    ("Don'Ju, skip songs 5 to 10.", ('skip', 'songs 5 to 10')),
+    ("Don'Ju, skip songs 5-10.", ('skip', 'songs 5-10')),
+    ("Don'Ju, skip five through ten.", ('skip', 'five through ten')),
+    ("Don'Ju, skip songs 2, 4 and 5.", ('skip', 'songs 2, 4 and 5')),
+    ("Don'Ju, skip #3.", ('skip', '#3')),
+    ("Don'Ju, skip 3.", ('skip', '3')),
+    ("Don'Ju, skip three songs.", ('skip', 'three')),
+    ("Don'Ju, skip the next 5 songs.", ('skip', '5')),
+    ("Don'Ju, skip the song.", ('skip', '')),
+    ("Don'Ju, skip to song 3.", ('jump', 'song 3')),
+    ("Don'Ju skip 2 song 3", ('jump', 'song 3')),
+    ("Don'Ju, skip two songs.", ('skip', 'two')),
+    ("Don'Ju, remove songs 5 to 10.", ('remove', 'songs 5 to 10')),
     ("Don'Ju, play some Rekay.", ('radio', 'Reggae')),
     ("Don'Ju, no more of this.", ('less', 'this')),
     ("Don'Ju, play more than a feeling.", ('play', 'more than a feeling')),
@@ -230,6 +245,31 @@ def test_seek_target(said, expected):
 ])
 def test_new_volume(said, now, expected):
     assert new_volume(said, now) == expected
+
+@pytest.mark.parametrize('said, expected', [
+    ('song 3', [(3, 3)]), ('5-10', [(5, 10)]), ('songs ten to five', [(5, 10)]), ('song two', [(2, 2)]), ('song to', [(2, 2)]),
+    ('songs two to for', [(2, 4)]), ('3 and 7', [(3, 3), (7, 7)]), ('1 to 3 and 6', [(1, 3), (6, 6)]), ('the third one', [(3, 3)]),
+    ('number one', [(1, 1)]), ('99 problems', None), ('', None), ('the last one', None),
+])
+def test_song_numbers(said, expected):
+    assert song_numbers(said) == expected
+
+async def test_skipping_by_number(room):
+    stopped = room.guild.voice_client.stopped
+    said = await say(room, "Don'Ju, skip song 2")
+    assert 'Skipped from the queue' in said and 'Song b' in said and room.queue() == ['a', 'c', 'd']
+    assert 'Skipped 2 songs' in await say(room, "Don'Ju, skip songs 2 to 9") and room.queue() == ['a']
+    assert room.guild.voice_client.stopped == stopped  # the song goes on
+    assert 'only 1 waiting' in await say(room, "Don'Ju, skip song 4") and room.queue() == ['a']
+    await say(room, "Don'Ju, undo")
+    assert room.queue() == ['c', 'd', 'a']
+    assert "couldn't find" in await say(room, "Don'Ju, remove song 8") and len(room.queue()) == 3
+    await say(room, "Don'Ju, remove song 1 and 3")
+    assert room.queue() == ['d']
+
+async def test_the_queue_numbers_each_song(room):
+    text = await say(room, "Don'Ju, show the queue")
+    assert '`2.` [Song b]' in text and '`4.` [Song d]' in text and text.index('Bee (2 songs)') < text.index('`2.`')
 
 def test_pick_item_from_an_empty_queue():
     assert pick_item([], "number one") is None
@@ -769,7 +809,7 @@ async def test_one_player_card(room):
     room.player.current = playing
     room.player.say('⏭️ Skipped by <@1>')
     text = room.music.player_card(room.player)[0].description
-    assert 'Skipped by <@1>' in text and '**Up next**\n• Song a\n• Song b\n• Song c\n-# and 1 more' in text and 'Volume' not in text
+    assert 'Skipped by <@1>' in text and '**Up next**\n`1.` Song a\n`2.` Song b\n`3.` Song c\n`4.` Song d\n-# Say "skip song 2" or "skip songs 2 to 4"' in text and 'Volume' not in text
     room.player.volume *= 1.5
     assert 'Volume 150%' in room.music.player_card(room.player)[0].description
     room.player.current = None

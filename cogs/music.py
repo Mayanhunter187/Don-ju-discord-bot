@@ -25,7 +25,7 @@ import metrics
 import songstore
 import youtube
 from genres import find_genre, without_genre
-from phrases import new_volume, seek_target, skip_count
+from phrases import new_volume, seek_target, skip_count, song_numbers
 from playercard import PlayerButtons, player_rows
 from radio import BATCH, LOW, POOL_MAX, RETRY_SECONDS, Radio, Taste, artist_of, plain
 from stats import Stats
@@ -93,7 +93,7 @@ IDLE_SECONDS = 300  # leave voice after this long with nothing playing, or with 
 IDLE_CHECK_SECONDS = 15
 TICK_TRIES = 5  # failures in a row before the progress bar stands still
 HISTORY_SONGS = 20  # how far /back goes
-UP_NEXT_SHOWN = 3  # queue items on the player card
+UP_NEXT_SHOWN = 10  # songs on the player card
 NOTE_SECONDS = 60  # how long the player card says what someone just did
 NORMAL_VOLUME = .5  # what people see as 100%
 # Set by the bot when a song is queued, so a lookup must not overwrite them
@@ -352,14 +352,19 @@ def item_title(item):
         return song_name(song, 100)
     return f"{song.get('group_name') or 'Playlist'} ({len(item)} song{'s' if len(item) != 1 else ''})"
 
-def find_item(items, choice):
-    """The queue item a /remove argument means: a key, or the number shown by /queue."""
-    for item in items:
-        if item_key(item) == choice:
-            return item
-    if choice.strip().isdecimal() and 1 <= int(choice) <= len(items):
-        return items[int(choice) - 1]
-    return None
+def find_songs(songs, choice):
+    """The waiting songs someone means: a key from the list /remove shows, or numbers as on the cards. Empty if there are none."""
+    if choice.startswith('group:'):
+        return next((item for item in queue_items(songs) if item_key(item) == choice), [])
+    if choice.startswith('song:'):
+        return next(([song] for song in songs if f"song:{song.get('id')}" == choice), [])
+    wanted = {i for first, last in song_numbers(choice) or [] for i in range(max(first, 1), min(last, len(songs)) + 1)}
+    return [song for i, song in enumerate(songs, 1) if i in wanted]
+
+def queue_choices(songs):
+    """(title, key) of everything someone can pick from the queue: whole playlists and radios, then each song with its number."""
+    return [(item_title(item), item_key(item)) for item in queue_items(songs) if item[0].get('group')] + [
+        (f"{i}. {song_name(song, 90)}", f"song:{song.get('id')}") for i, song in enumerate(songs, 1)]
 
 def cache_stats():
     """Return (total bytes, number of songs) in the cache."""
@@ -1297,11 +1302,13 @@ class Music(commands.Cog):
             bar = (f"{progress_bar(player.position(), source.duration)}  "
                    f"`{fmt_duration(min(player.position(), source.duration))} / {fmt_duration(source.duration)}`")
         waiting = player.queue._queue
-        coming = [f"• {escape(song_name(song, 60))}"
-                  for song in itertools.islice(waiting, UP_NEXT_SHOWN)]
+        coming = [f"`{i}.` {escape(song_name(song, 60))}"
+                  for i, song in enumerate(itertools.islice(waiting, UP_NEXT_SHOWN), 1)]
         if coming:
             more = len(waiting) - len(coming)
-            coming = ["**Up next**", *coming, "-# and more from the radio" if player.radio else more > 0 and f"-# and {more} more"]
+            coming = ["**Up next**", *coming,
+                      meta(f"and {more} more" if more > 0 else "and more from the radio" if player.radio else None,
+                           listening and len(waiting) > 2 and f"Say \"skip song 2\" or \"skip songs 2 to {min(len(waiting), 5)}\"")]
         below = [line for line in (bar, note, status, *(['---', *coming] if coming else [])) if line]
         queued = queued_by(source.data)
         return card('pause' if player.paused else 'play', "Paused" if player.paused else "Now playing",
@@ -1824,7 +1831,7 @@ class Music(commands.Cog):
         return await library.names(interaction, current) if library else []
 
     @app_commands.command(name="skip", description="Skips the song, or several at once")
-    @app_commands.describe(count="A number counting the song that's playing, \"playlist\" (or radio) for the rest of it, or \"all\"")
+    @app_commands.describe(count="How many, or \"song 3\" or \"5-10\" for numbers on the card, \"playlist\" or \"all\"")
     async def skip(self, interaction: discord.Interaction, count: str = '1'):
         """Skip the song, and the ones after it if asked."""
         what = skip_count(count)
@@ -1832,6 +1839,8 @@ class Music(commands.Cog):
         if not vc or not vc.is_connected():
             return await interaction.response.send_message(err('I\'m not currently playing anything!'), ephemeral=True)
         player = self.get_player(interaction)
+        if isinstance(what, list):
+            return await self.take_out(interaction, player, find_songs(list(player.queue._queue), count), 'skip', "Skipped")
         several = what in ('playlist', 'radio', 'all')
         if not vc.is_playing() and not vc.is_paused() and not (several and player.radio):
             return await interaction.response.send_message(err('Nothing is playing right now!'), ephemeral=True)
@@ -1877,8 +1886,23 @@ class Music(commands.Cog):
     async def skip_choices(self, interaction: discord.Interaction, current: str):
         choices = [('Just this song', '1'), ('The rest of this playlist or radio', 'playlist'), ('Everything in the queue', 'all')]
         if current.strip().isdecimal():
-            choices = [(f"{current.strip()} songs", current.strip())]
+            number = current.strip()
+            choices = [(f"{number} songs from here", number), (f"Only song {number}", f"song {number}")]
+        elif song_numbers(current):
+            choices = [(current.strip()[:100], current.strip()[:100])]
         return [app_commands.Choice(name=name, value=value) for name, value in choices if current.lower() in (name + value).lower()]
+
+    async def take_out(self, interaction, player, songs, kind, did):
+        """Take single songs out of the queue and say so. What's playing goes on."""
+        if not songs:
+            waiting = player.queue.qsize()
+            return await interaction.response.send_message(
+                err(f"There's no such song: only {waiting} waiting." if waiting else "Nothing is waiting in the queue."), ephemeral=True)
+        self.drop(player, songs)
+        player.dropped, player.dropped_radio = songs, None
+        self.changed(player)
+        await reply(interaction, card(kind, f"{did} {len(songs)} songs" if len(songs) > 1 else f"{did} from the queue", *song_links(songs),
+                                      meta(by(interaction, did), left(player), "`/undo` brings them back" if len(songs) > 1 else None)))
 
     def drop(self, player, songs):
         """Take songs out of the queue."""
@@ -1888,13 +1912,15 @@ class Music(commands.Cog):
         player.queue._queue.extend(kept)
 
     @app_commands.command(name="remove", description="Removes a song, or a whole playlist or radio, from the queue")
-    @app_commands.describe(item="What to remove: pick from the list, or type its number from /queue")
+    @app_commands.describe(item="What to remove: pick from the list, or type numbers like 3 or 5-10")
     async def remove(self, interaction: discord.Interaction, item: str):
         """Remove one item from the queue."""
         player = self.players.get(interaction.guild.id)
-        songs = find_item(queue_items(player.queue._queue), item) if player else None
+        songs = find_songs(list(player.queue._queue), item) if player else None
         if not songs:
             return await interaction.response.send_message(err("That isn't in the queue. Use `/queue` to see what is."), ephemeral=True)
+        if not item.startswith('group:'):
+            return await self.take_out(interaction, player, songs, 'remove', "Removed")
 
         title = item_title(songs)
         self.drop(player, songs)
@@ -1917,11 +1943,8 @@ class Music(commands.Cog):
     @remove.autocomplete('item')
     async def remove_choices(self, interaction: discord.Interaction, current: str):
         player = self.players.get(interaction.guild.id)
-        choices = []
-        for i, item in enumerate(queue_items(player.queue._queue) if player else [], 1):
-            label = shorten(f"{i}. {item_title(item)}", 100)
-            if current.lower() in label.lower():
-                choices.append(app_commands.Choice(name=label, value=item_key(item)))
+        choices = [app_commands.Choice(name=shorten(title, 100), value=key)
+                   for title, key in queue_choices(list(player.queue._queue) if player else []) if current.lower() in title.lower()]
         return choices[:25]  # Discord's limit
 
     @app_commands.command(name="stop", description="Stops the song and clears the queue")
@@ -2022,20 +2045,20 @@ class Music(commands.Cog):
             'play', f"Moved to {fmt_duration(seconds)}", meta(by(interaction, "Moved"))), **brief(interaction))
 
     @app_commands.command(name="jump", description="Plays something from the queue now, and keeps the rest")
-    @app_commands.describe(item="What to play: pick from the list, or type its number from /queue")
+    @app_commands.describe(item="What to play: pick from the list, or type its number on the card")
     async def jump(self, interaction: discord.Interaction, item: str):
         player = self.players.get(interaction.guild.id)
-        songs = find_item(queue_items(player.queue._queue), item) if player else None
+        songs = find_songs(list(player.queue._queue), item) if player else None
         if not songs or not interaction.guild.voice_client:
             return await interaction.response.send_message(err("That isn't in the queue. Use `/queue` to see what is."), ephemeral=True)
-        title = item_title(songs)
+        title = [f"**{decorate(item_title(songs))}**"] if item.startswith('group:') else song_links(songs)
         self.drop(player, songs)
         player.put_front(songs)
         if player.current:
             player.end_song()
         self.changed(player)
         await reply(interaction, card(
-            'skip', "Jumped ahead", f"**{decorate(title)}**", meta(by(interaction, "Asked"), left(player))))
+            'skip', "Jumped ahead", *title, meta(by(interaction, "Asked"), left(player))))
 
     @jump.autocomplete('item')
     async def jump_choices(self, interaction: discord.Interaction, current: str):
@@ -2143,17 +2166,16 @@ class Music(commands.Cog):
         if upcoming:
             fmt += "**Up next**\n"
         total_duration += sum(song.get('duration') or 0 for song in upcoming)
-        items = queue_items(upcoming)
-        for i, item in enumerate(items):
-            song = item[0]
-            title = link(song_name(song, 60), song.get('webpage_url'))
-            if song.get('group'):
-                length = fmt_duration(sum(s.get('duration') or 0 for s in item))
-                line = f"`{i + 1}.` **{decorate(item_title(item))}** • `{length}`\n-# Next: {title}\n"
-            else:
-                line = f"`{i + 1}.` {title} • `{fmt_duration(song.get('duration'))}`\n"
-            if len(fmt) + len(line) > 3800:  # Leave room for footer
-                fmt += f"\n*...and {len(items) - i} more*"
+        lines = []
+        for item in queue_items(upcoming):
+            for i, song in enumerate(item):
+                line = f"`{len(lines) + 1}.` {link(song_name(song, 60), song.get('webpage_url'))} • `{fmt_duration(song.get('duration'))}`\n"
+                if song.get('group') and i == 0:
+                    line = f"**{decorate(item_title(item))}** • `{fmt_duration(sum(s.get('duration') or 0 for s in item))}`\n{line}"
+                lines.append(line)
+        for i, line in enumerate(lines):
+            if len(fmt) + len(line) > 3700:  # Leave room for footer
+                fmt += f"-# and {len(lines) - i} more"
                 break
             fmt += line
 

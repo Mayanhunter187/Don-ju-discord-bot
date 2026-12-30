@@ -360,10 +360,12 @@ def test_queue_items_treat_a_group_as_one():
     items = music.queue_items(songs)
     assert [[song['id'] for song in item] for item in items] == [['a'], ['b', 'c'], ['d'], ['e']]
     assert [music.item_title(item) for item in items] == ['Song a', '📻 g1 (2 songs)', '📻 g2 (1 song)', 'Song e']
-    assert music.find_item(items, 'group:g1') is items[1]
-    assert music.find_item(items, 'song:e') is items[3]
-    assert music.find_item(items, '2') is items[1]
-    assert [music.find_item(items, bad) for bad in ('0', '5', 'x', '')] == [None] * 4
+
+    def found(choice):
+        return ''.join(song['id'] for song in music.find_songs(songs, choice))
+
+    assert (found('group:g1'), found('song:e'), found('2'), found('2-4'), found('song 1 and 5'), found('4 to 99')) == ('bc', 'e', 'b', 'bcd', 'ae', 'de')
+    assert [found(bad) for bad in ('0', '6', 'x', '', 'song:x', 'group:x')] == [''] * 6
 
 
 def test_group_survives_being_saved():
@@ -408,7 +410,7 @@ async def test_remove_a_group_takes_all_its_songs_and_leaves_the_playing_one():
 
 
 async def test_remove_a_group_that_is_playing_skips_its_song_too():
-    left, stops, _, _ = await run_remove([grouped('b', 'g1'), entry('d')], '1', playing=grouped('a', 'g1'))
+    left, stops, _, _ = await run_remove([grouped('b', 'g1'), entry('d')], 'group:g1', playing=grouped('a', 'g1'))
     assert (left, stops) == (['d'], 1)
 
 
@@ -427,7 +429,8 @@ async def test_remove_suggests_items_by_number_and_name():
     music_cog = full_cog()
     queue_with(music_cog, [entry('a'), grouped('b', 'g1'), grouped('c', 'g1')])
     choices = await music_cog.remove_choices(FakeInteraction(), '')
-    assert [(c.name, c.value) for c in choices] == [('1. Song a', 'song:a'), ('2. 📻 g1 (2 songs)', 'group:g1')]
+    assert [(c.name, c.value) for c in choices] == [
+        ('📻 g1 (2 songs)', 'group:g1'), ('1. Song a', 'song:a'), ('2. Song b', 'song:b'), ('3. Song c', 'song:c')]
     assert [c.value for c in await music_cog.remove_choices(FakeInteraction(), 'G1')] == ['group:g1']
 
 

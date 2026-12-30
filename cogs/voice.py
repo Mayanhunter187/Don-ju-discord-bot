@@ -17,9 +17,9 @@ from discord import app_commands
 from discord.ext import commands
 
 import metrics
-from cogs.music import item_key, item_title, queue_items, shorten
+from cogs.music import find_songs, queue_choices, shorten
 from hearing import Listener
-from phrases import after_name, parse_command, pick_item
+from phrases import after_name, parse_command, pick_item, song_numbers
 from speech import Speech
 from style import LOOK, NO_MENTIONS, card, err, icon, panel, reply
 
@@ -55,7 +55,8 @@ GUIDE = (
     "• **show the playlists**\n"
     "\n**Control**\n"
     "• **pause**, **resume**, **back**, **play it again**\n"
-    "• **skip**, **skip 3**, **skip the playlist**, **skip all**\n"
+    "• **skip**, **skip 3** for the next three, **skip the playlist**, **skip all**\n"
+    "• **skip song 3** or **skip songs 5 to 10** for those numbers on the card\n"
     "• **go to 1:30**, **forward 30 seconds**, **back 10 seconds**\n"
     "• **louder**, **quieter**, **volume 80**, **mute**\n"
     "• **repeat** this song, **repeat the queue**, **stop repeating**\n"
@@ -63,7 +64,7 @@ GUIDE = (
     "\n**Queue**\n"
     "• **show the queue**, **what's playing**, **stats**\n"
     "• **shuffle**, **clear the queue**\n"
-    "• **skip to** or **remove** and a song name, its number, **the radio** or **the playlist**\n"
+    "• **skip to** or **remove** and a song name, its number or numbers, **the radio** or **the playlist**\n"
     "\n**Listening**\n"
     "• **stop listening** for everyone, **stop listening to me** for just you")
 
@@ -487,14 +488,17 @@ class Voice(commands.Cog):
         await self.music.queue_radio(interaction, player.current.webpage_url, include_song=False)
 
     async def pick(self, interaction, argument, command):
-        """Run a command on the queue item someone means."""
+        """Run a command on what someone means: songs by number, or a song, playlist or radio by name."""
         player = self.music.players.get(interaction.guild.id)
-        items = queue_items(player.queue._queue) if player else []
-        index = pick_item([item_title(item) for item in items], argument)
+        songs = list(player.queue._queue) if player else []
+        if find_songs(songs, argument):
+            return await command.callback(self.music, interaction, argument)
+        choices = queue_choices(songs)
+        index = None if song_numbers(argument) else pick_item([title for title, _ in choices], argument)
         if index is None:
             said = discord.utils.escape_markdown(shorten(argument, 100))
             return await interaction.send(err(f"I couldn't find \"{said}\" in the queue."), ephemeral=True)
-        await command.callback(self.music, interaction, item_key(items[index]))
+        await command.callback(self.music, interaction, choices[index][1])
 
 
 async def setup(bot):
