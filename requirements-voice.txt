@@ -1,0 +1,25 @@
+# Speech to text for the voice command trial (speech.py), pinned like
+# requirements.txt. The bot itself runs without these.
+faster-whisper==1.2.1
+
+# Pulled in by faster-whisper
+anyio==4.17.0
+av==18.1.1
+click==8.5.1
+ctranslate2==4.9.5
+filelock==4.7.0
+flatbuffers==26.12.11
+fsspec==2026.9.0
+h11==0.16.0
+hf-xet==1.8.2
+httpcore2==2.18.4
+httpx2==2.18.4
+huggingface_hub==2.8.0
+numpy==2.4.6
+onnxruntime==1.32.0
+packaging==26.4
+protobuf==7.37.1
+PyYAML==6.0.5
+tokenizers==0.23.3
+tqdm==4.70.2
+truststore==0.10.5

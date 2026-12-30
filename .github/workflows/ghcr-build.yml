@@ -83,6 +83,17 @@ jobs:
               print(subprocess.run(tool, check=True, capture_output=True, text=True).stdout.splitlines()[0])
           print('image ok')
           "
+          # Silence in, no words out: the speech model loads and answers
+          docker run --rm --read-only --tmpfs /tmp "$IMAGE:${{ steps.meta.outputs.tag }}" python -c "
+          import asyncio, speech
+          async def check():
+              s = speech.Speech()
+              await s.start()
+              assert await s.transcribe(bytes(192000)) == ''
+              await s.stop()
+          asyncio.run(check())
+          print('speech ok')
+          "
 
       - run: echo "Pushed \`${{ env.IMAGE }}:${{ steps.meta.outputs.tag }}\`" >> "$GITHUB_STEP_SUMMARY"
 

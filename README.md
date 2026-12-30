@@ -135,3 +135,10 @@ pytest
 
 `cookies.txt` is a Netscape-format cookie export from a logged-in YouTube
 session.
+
+## Voice command trial
+
+`/listen` (test bot only, `VOICE_TRIAL=1`) listens to the person who runs it for
+5 minutes and shows them what it understood. It doesn't act on commands yet.
+Only that person's audio is decrypted (`hearing.py`), speech is turned into text
+in the pod (`speech.py`, faster-whisper `tiny.en`), and nothing is saved or logged.
