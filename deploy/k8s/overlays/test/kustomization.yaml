@@ -8,7 +8,7 @@ resources:
   - ../../base
 images:
   - name: ghcr.io/mayanhunter187/don-ju-discord-bot
-    newTag: 20261230-0cc9889
+    newTag: 20261230-6de80ab
 # The voice command trial (/listen) runs here only; its model needs about 500 MB
 patches:
   - target:
