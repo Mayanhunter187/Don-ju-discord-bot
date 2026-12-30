@@ -26,11 +26,14 @@ RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
               r"(?:what's|what is|whats) (?:up )?next"),
     ('remove', r"(?:remove|delete)\W+(.+)"),
     # No argument: like the song that's playing
-    ('radio', r"(?:(?:play|start|put on|turn on)\W+)?(?:(?:a|the)\W+)?radio(?:\W+(?:of|for|from|with|like))?" + THIS + "?|"
+    ('radio', r"(?:(?:play|start|put on|turn on|make|create)\W+)?(?:(?:me|us)\W+)?(?:(?:a|the)\W+)?radio(?:\W+(?:of|for|from|with|like))?" + THIS + "?|"
               + SIMILAR + THIS),
     # Not "play radio ...": that may be a song, like Radio Ga Ga
-    ('radio', r"radio\W+(?:(?:of|for|from|with|like)\W+)?(.+)|"
-              r"(?:play|start|put on)\W+(?:(?:a|the)\W+)?radio\W+(?:of|for|from|with|like)\W+(.+)|"
+    ('radio', r"radio\W+(?:(?:of|for|from|with|like)\W+)?(.+?)(?:\W+radio)?|"
+              r"(?:play|start|put on|make|create)\W+(?:(?:me|us)\W+)?(?:(?:a|the)\W+)?"
+              r"radio\W+(?:of|for|from|with|like)\W+(.+?)(?:\W+radio)?|"
+              # "make a radio Bassnectar", "make a Bassnectar radio"
+              r"(?:start|make|create)\W+(?:(?:me|us)\W+)?(?:(?:a|the)\W+)?(?:radio\W+(.+?)(?:\W+radio)?|(.+?)\W+radio)|"
               + SIMILAR + r"\W+(.+)"),
     ('random', r"play\W+(?:(?:something|anything|a)\W+)?random(?:\W+(?:song|one|music))?"),
     ('play', r"(?:play|put on)\W+(.+)"),
@@ -41,15 +44,19 @@ NUMBERS = {word: n for n, words in enumerate((
     'one first', 'two second to too', 'three third', 'four fourth for', 'five fifth', 'six sixth', 'seven seventh',
     'eight eighth ate', 'nine ninth', 'ten tenth'), 1) for word in words.split()}
 
+def after_name(text):
+    """What was said after "Don'Ju", or None if the bot wasn't addressed."""
+    match = WAKE.match(text.replace('’', "'"))
+    return match[1].strip(' .,!?') if match else None
+
 def parse_command(text):
     """(command, argument) if the text is addressed to the bot, else None.
 
     The command is 'unknown' when the bot was addressed but not understood.
     """
-    match = WAKE.match(text.replace('’', "'"))
-    if not match:
+    said = after_name(text)
+    if said is None:
         return None
-    said = match[1].strip(' .,!?')
     for name, rule in RULES:
         if found := rule.fullmatch(said):
             return name, next((group for group in found.groups() if group), '')

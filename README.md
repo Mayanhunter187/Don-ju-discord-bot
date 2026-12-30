@@ -142,8 +142,9 @@ session.
 "Don'Ju, play" and a song, "Don'Ju, help" and so on, and it does what the slash
 command does. On for the test bot only (`VOICE_TRIAL=1`). Only the audio of people
 who turned it on is decrypted (`hearing.py`), speech becomes text in the pod
-(`speech.py`, faster-whisper `tiny.en`), `phrases.py` works out the command, and
-nothing said is saved or logged.
+(`speech.py`, faster-whisper `tiny.en`) and `phrases.py` works out the command. What
+they say to the bot is posted in the channel; audio is never saved, and what was said
+is never logged.
 
 ## Icons
 

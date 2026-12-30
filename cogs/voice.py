@@ -17,7 +17,7 @@ from discord.ext import commands
 import metrics
 from cogs.music import item_key, item_title, queue_items, shorten
 from hearing import Listener
-from phrases import parse_command, pick_item
+from phrases import after_name, parse_command, pick_item
 from speech import Speech
 from style import card, err, icon
 
@@ -27,6 +27,8 @@ KEEP_ALIVE = 5
 AWAY_SECONDS = 5  # out of the bot's channel this long ends it
 MAX_LISTENERS = 5  # they share one speech process
 NOTICE_SECONDS = 15  # how long messages only meant for the speaker stay up
+
+NO_MENTIONS = discord.AllowedMentions.none()
 
 GUIDE = (
     "Start with **\"Don'Ju\"**, then:\n"
@@ -104,7 +106,7 @@ class Voice(commands.Cog):
         running = self.sessions.get((guild.id, user.id))
         if running:
             running.set()
-            return await interaction.response.send_message(f"{icon('mic_off')} Voice control is off for you.", ephemeral=True)
+            return await interaction.response.send_message(self.off(user), allowed_mentions=NO_MENTIONS)
         if len(self.sessions) >= MAX_LISTENERS:
             return await interaction.response.send_message(
                 f"{icon('error')} I can only listen to {MAX_LISTENERS} people at a time.", ephemeral=True)
@@ -115,10 +117,15 @@ class Voice(commands.Cog):
         # Acknowledges the command, and joins if needed
         if not await self.music.join(interaction):
             return
-        await interaction.followup.send(embed=card(
-            'mic', "Voice control is on for you", "Give me a few seconds to get ready.\n", GUIDE,
-            "-# I only hear people who turn this on, and nothing is saved. "
-            "It ends when you leave the channel or use /listen again."), ephemeral=True)
+        # For everyone, so they know who the bot hears and how to use it. Replies to
+        # the command are private, so this is a message of its own.
+        await interaction.channel.send(embed=card(
+            'mic', f"Voice control is on for {discord.utils.escape_markdown(user.display_name)}",
+            "Give me a few seconds to get ready.\n", GUIDE,
+            "-# I only hear people who use /listen. What they say to me after \"Don'Ju\" is shown here; "
+            "no audio is saved. It ends when they leave the channel or use /listen again."))
+        with contextlib.suppress(discord.HTTPException):
+            await interaction.delete_original_response()
         self.begin(guild, interaction.channel, user)
 
     @commands.Cog.listener()
@@ -128,6 +135,19 @@ class Voice(commands.Cog):
             user = guild.get_member(user_id)
             if user and self.in_channel(user):
                 self.begin(guild, channel, user)
+
+    def off(self, user):
+        return f"{icon('mic_off')} Voice control is off for {discord.utils.escape_markdown(user.display_name)}."
+
+    async def show_heard(self, channel, user, text):
+        """Post what the bot heard, for everyone. Only what was said to it."""
+        name, said = (discord.utils.escape_markdown(part) for part in (user.display_name, shorten(after_name(text), 200)))
+        with contextlib.suppress(discord.HTTPException):
+            await channel.send(f"{icon('mic')} **{name}:** Don'Ju{', ' if said else ''}{said}", allowed_mentions=NO_MENTIONS)
+
+    async def respond(self, text, command, interaction):
+        await self.show_heard(interaction.channel, interaction.user, text)
+        await self.run(command, interaction)
 
     def begin(self, guild, channel, user):
         key = (guild.id, user.id)
@@ -174,10 +194,11 @@ class Voice(commands.Cog):
                     continue
                 commands_heard += 1
                 if command[0] == 'unlisten':
-                    await channel.send(f"{icon('mic_off')} Voice control is off for {user.display_name}.", delete_after=NOTICE_SECONDS)
+                    await self.show_heard(channel, user, text)
+                    await channel.send(self.off(user), allowed_mentions=NO_MENTIONS)
                     break
                 # In the background: finding a song takes seconds, and "skip" shouldn't wait for it
-                self.spawn(self.run(command, VoiceInteraction(self.bot, guild, channel, user)))
+                self.spawn(self.respond(text, command, VoiceInteraction(self.bot, guild, channel, user)))
         except Exception as e:
             log.warning(f"Voice control failed: {e!r}")
             with contextlib.suppress(discord.HTTPException):
@@ -246,9 +267,8 @@ class Voice(commands.Cog):
             elif name == 'help':
                 await interaction.send(embed=card('mic', "What you can say", GUIDE), ephemeral=True, seconds=60)
             else:
-                said = discord.utils.escape_markdown(shorten(argument, 100))
-                heard = f"I heard \"{said}\", but I don't know that one." if said else "Yes?"
-                await interaction.send(f"{icon('mic')} {heard} Say **\"Don'Ju, help\"** for what I can do.", ephemeral=True)
+                reply = "I don't know that one." if argument else "Yes?"
+                await interaction.send(f"{icon('mic')} {reply} Say **\"Don'Ju, help\"** for what I can do.", ephemeral=True)
         except Exception as e:
             metrics.COMMAND_ERRORS.labels(f'voice_{name}').inc()
             log.error(f"Voice command {name} failed: {e!r}")

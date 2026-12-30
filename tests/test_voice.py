@@ -39,6 +39,15 @@ PCM = b'\x01\x00' * 2 * hearing.FRAME_SAMPLES
     ("Don'Ju radio That's Life", ('radio', "That's Life")),
     ("Don'Ju, start a radio for It Must Be Love", ('radio', 'It Must Be Love')),
     ("Don'Ju, radio.", ('radio', '')),
+    ("Don'Ju make a radio bass nectar radio", ('radio', 'bass nectar')),
+    ("Don'Ju, make a radio for Bassnectar.", ('radio', 'Bassnectar')),
+    ("Don'Ju make me a Bassnectar radio", ('radio', 'Bassnectar')),
+    ("Don'Ju start a radio Mona June", ('radio', 'Mona June')),
+    ("Don'Ju, make a radio", ('radio', '')),
+    ("Don'Ju make a radio from this song", ('radio', '')),
+    ("Don'Ju, radio Radio Ga Ga", ('radio', 'Radio Ga Ga')),
+    ("Don'Ju play Turn Up the Radio", ('play', 'Turn Up the Radio')),
+    ("Don'Ju stop the radio", ('unknown', 'stop the radio')),
     ("Don'Ju start radio", ('radio', '')),
     ("Don'Ju, play the radio", ('radio', '')),
     ("Don'Ju, radio this song", ('radio', '')),
@@ -196,7 +205,7 @@ class Channel:
     def __init__(self):
         self.messages = []
 
-    async def send(self, content=None, *, embed=None, delete_after=None):
+    async def send(self, content=None, *, embed=None, delete_after=None, allowed_mentions=None):
         self.messages.append(Message(self, content, embed, delete_after))
         return self.messages[-1]
 
@@ -367,7 +376,34 @@ async def test_session_acts_and_never_logs_speech(room, ears, caplog):
     assert room.music.listeners[9] == set()
     assert (FakeSpeech.started, FakeSpeech.stopped) == (1, 1)
     assert "4 clips, 3 commands" in caplog.text
+    # Everyone sees what was said to the bot, and nothing else
+    heard = [message.text for message in room.channel.messages if '**Me:**' in message.text]
+    assert [line.split('**Me:** ')[1] for line in heard] == ["Don'Ju, skip", "Don'Ju, what about secrets", "Don'Ju, stop listening"]
+    assert not any('tell anyone' in message.text for message in room.channel.messages)
     assert "tell anyone" not in caplog.text and "secrets" not in caplog.text
+
+async def test_listen_tells_everyone(room, ears):
+    replies, removed = [], []
+
+    async def reply(text, *, ephemeral=False, **kwargs):
+        replies.append((text, ephemeral))
+
+    async def join(interaction):
+        return True
+
+    async def delete():
+        removed.append(True)
+
+    room.music.join = join
+    interaction = SimpleNamespace(user=room.user, guild=room.guild, channel=room.channel, delete_original_response=delete,
+                                  response=SimpleNamespace(send_message=reply))
+    await room.voice.listen.callback(room.voice, interaction)
+    assert 'more like this' in room.channel.messages[0].text and not room.channel.messages[0].delete_after
+    assert removed
+    await wait_for(lambda: FakeSpeech.started)
+    await room.voice.listen.callback(room.voice, interaction)
+    assert 'off for Me' in replies[0][0] and not replies[0][1]
+    await wait_for(lambda: not room.voice.sessions)
 
 async def test_session_ends_when_the_person_leaves(room, ears, monkeypatch):
     monkeypatch.setattr(voice, 'AWAY_SECONDS', 0.2)
