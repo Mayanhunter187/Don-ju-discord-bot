@@ -267,9 +267,16 @@ async def test_skipping_by_number(room):
     await say(room, "Don'Ju, remove song 1 and 3")
     assert room.queue() == ['d']
 
-async def test_the_queue_numbers_each_song(room):
+async def test_the_queue_shows_a_radio_as_one_item(room):
     text = await say(room, "Don'Ju, show the queue")
-    assert '`2.` [Song b]' in text and '`4.` [Song d]' in text and text.index('Bee (2 songs)') < text.index('`2.`')
+    assert '`1.` [Song a]' in text and '`2-3` **📻 Bee (2 songs)**' in text and 'Next: [Song b]' in text and '`4.` [Song d]' in text
+    assert 'Song c' not in text and 'From' not in text
+    room.player.current.data = song('now', group='g', group_name='📻 Bee')
+    for i in range(20):
+        room.player.queue.put_nowait(song(f'x{i}'))
+    text = await say(room, "Don'Ju, show the queue")
+    assert 'From 📻 Bee' in text and '`16.` [Song x11]' in text and 'Song x12' not in text and 'and 8 more songs' in text
+    assert '`15.` Song x10' in (card := room.music.player_card(room.player)[0].description) and 'Song x11' not in card and 'and 9 more' in card
 
 def test_pick_item_from_an_empty_queue():
     assert pick_item([], "number one") is None

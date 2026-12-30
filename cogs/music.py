@@ -93,7 +93,7 @@ IDLE_SECONDS = 300  # leave voice after this long with nothing playing, or with 
 IDLE_CHECK_SECONDS = 15
 TICK_TRIES = 5  # failures in a row before the progress bar stands still
 HISTORY_SONGS = 20  # how far /back goes
-UP_NEXT_SHOWN = 10  # songs on the player card
+UP_NEXT_SHOWN = 15  # songs on the player card, and lines on the queue card
 NOTE_SECONDS = 60  # how long the player card says what someone just did
 NORMAL_VOLUME = .5  # what people see as 100%
 # Set by the bot when a song is queued, so a lookup must not overwrite them
@@ -2161,23 +2161,31 @@ class Music(commands.Cog):
         if current:
             total_duration += max((current.duration or 0) - player.position(), 0)
             title = link(song_name(current.data, 60), current.webpage_url)
-            fmt += f"{icon('play')} **{title}** • `{fmt_duration(current.duration)}`\n\n"
+            fmt += f"{icon('play')} **{title}** • `{fmt_duration(current.duration)}`\n"
+            if current.data.get('group'):
+                fmt += f"-# From {decorate(current.data.get('group_name') or 'a playlist')}\n"
+            fmt += "\n"
 
         if upcoming:
             fmt += "**Up next**\n"
         total_duration += sum(song.get('duration') or 0 for song in upcoming)
-        lines = []
-        for item in queue_items(upcoming):
-            for i, song in enumerate(item):
-                line = f"`{len(lines) + 1}.` {link(song_name(song, 60), song.get('webpage_url'))} • `{fmt_duration(song.get('duration'))}`\n"
-                if song.get('group') and i == 0:
-                    line = f"**{decorate(item_title(item))}** • `{fmt_duration(sum(s.get('duration') or 0 for s in item))}`\n{line}"
-                lines.append(line)
-        for i, line in enumerate(lines):
-            if len(fmt) + len(line) > 3700:  # Leave room for footer
-                fmt += f"-# and {len(lines) - i} more"
+        # The numbers count songs, as on the player card, so a playlist or radio has several
+        items = queue_items(upcoming)
+        shown = 0
+        for i, item in enumerate(items):
+            title = link(song_name(item[0], 60), item[0].get('webpage_url'))
+            number = f"{shown + 1}-{shown + len(item)}" if len(item) > 1 else f"{shown + 1}."
+            if item[0].get('group'):
+                length = fmt_duration(sum(song.get('duration') or 0 for song in item))
+                line = f"`{number}` **{decorate(item_title(item))}** • `{length}`\n-# Next: {title}\n"
+            else:
+                line = f"`{number}` {title} • `{fmt_duration(item[0].get('duration'))}`\n"
+            if i == UP_NEXT_SHOWN or len(fmt) + len(line) > 3700:  # Leave room for footer
+                more = len(upcoming) - shown
+                fmt += f"-# and {more} more song{'s' if more != 1 else ''}\n"
                 break
             fmt += line
+            shown += len(item)
 
         total_tracks = len(upcoming) + (1 if current else 0)
         time_str = None
