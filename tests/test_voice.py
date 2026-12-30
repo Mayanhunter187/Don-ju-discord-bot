@@ -198,11 +198,13 @@ def test_finds_the_person_again_on_a_new_stream(listener, clock):
 class Message:
     def __init__(self, log, content=None, embed=None, delete_after=None):
         self.log = log
+        self.embed = embed
         self.text = content or embed.description
         self.delete_after = delete_after
         self.deleted = False
 
     async def edit(self, *, content=None, embed=None):
+        self.embed = embed
         self.text = content or embed.description
 
     async def delete(self, *, delay=None):
@@ -291,9 +293,35 @@ async def test_play_queues_the_first_playable_match(room, monkeypatch):
 
     monkeypatch.setattr(music, 'extract_info', extract_info)
     room.music.queue_song = queue_song
-    await say(room, "Don'Ju, play Mona June")
+    said = await say(room, "Don'Ju, play Mona June")
     assert asked == ['ytsearch5:Mona June', 'https://www.youtube.com/watch?v=good']
-    assert room.channel.messages[0].deleted
+    assert 'Looking for' not in said and len(room.channel.messages) == 1
+
+@pytest.mark.parametrize('queued, what, place', [(True, 'queue up a song', '#5 in the queue'), (False, 'play a song', 'Playing now')])
+async def test_one_card_has_what_was_said_and_the_song(room, monkeypatch, queued, what, place):
+    found = song('dQw4w9WgXcQ', duration=60, thumbnail='https://i.ytimg.com/x.jpg', channel='Artist', view_count=3_814_978, like_count=29188)
+
+    async def extract_info(query, **kwargs):
+        return {'entries': [found]}
+
+    async def cached_info(video_id):
+        return dict(found)
+
+    monkeypatch.setattr(music, 'extract_info', extract_info)
+    room.music.cached_info = cached_info
+    if not queued:
+        room.guild.voice_client.is_playing = lambda: False
+        while not room.music.players[9].queue.empty():
+            room.music.players[9].queue.get_nowait()
+    interaction = voice.VoiceInteraction(room.bot, room.guild, room.channel, room.user, 'play Mona June')
+    await room.voice.respond(('play', 'Mona June'), interaction)
+    [card] = room.channel.messages
+    lines = card.text.split('\n')
+    assert f'Me used a voice command to {what}' in lines[0] and lines[1] == "> Don'Ju, play Mona June"
+    assert 'Song dQw4w9WgXcQ' in card.text and 'Artist' in card.text and place in card.text
+    assert [(f.name, f.value) for f in card.embed.fields] == [('Views', '3.8M'), ('Likes', '29.2K'), ("Played by Don'Ju", '2 times')]
+    assert card.embed.thumbnail.url
+
 
 async def test_voice_shows_who_queued_a_song(room, monkeypatch):
     async def playlist_info(url):
@@ -302,16 +330,17 @@ async def test_voice_shows_who_queued_a_song(room, monkeypatch):
     monkeypatch.setattr(music, 'playlist_info', playlist_info)
     room.music.players[9].current.webpage_url = 'https://youtu.be/dQw4w9WgXcQ'
     said = await say(room, "Don'Ju, radio")
-    assert 'Radio added' in said and 'Queued by **Me** with their voice' in said
+    assert 'Me used a voice command to queue up a radio' in said and 'Songs like **' in said and '1 songs' not in said
+    assert len(room.channel.messages) == 1
     assert room.music.players[9].queue._queue[-1]['by_voice'] is True
 
-async def test_play_without_results_says_so_and_cleans_up(room, monkeypatch):
+async def test_play_without_results_says_so(room, monkeypatch):
     async def extract_info(query, **kwargs):
         return {'entries': []}
 
     monkeypatch.setattr(music, 'extract_info', extract_info)
     assert "Couldn't find anything" in await say(room, "Don'Ju, play asdfgh")
-    assert room.channel.messages[0].deleted  # after a delay
+    assert len(room.channel.messages) == 1
 
 async def test_radio_random_and_errors(room):
     calls = []
@@ -395,8 +424,8 @@ async def test_session_acts_and_never_logs_speech(room, ears, caplog):
     assert (FakeSpeech.started, FakeSpeech.stopped) == (1, 1)
     assert "4 clips, 3 commands" in caplog.text
     # Everyone sees what was said to the bot, and nothing else
-    heard = [message.text for message in room.channel.messages if '**Me:**' in message.text]
-    assert [line.split('**Me:** ')[1] for line in heard] == ["Don'Ju, skip", "Don'Ju, what about secrets", "Don'Ju, stop listening"]
+    heard = [message.text for message in room.channel.messages if 'Me used a voice command' in message.text]
+    assert [text.split('> ')[1].split('\n')[0] for text in heard] == ["Don'Ju, skip", "Don'Ju, what about secrets", "Don'Ju, stop listening"]
     assert not any('tell anyone' in message.text for message in room.channel.messages)
     assert "tell anyone" not in caplog.text and "secrets" not in caplog.text
 

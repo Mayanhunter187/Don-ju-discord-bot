@@ -44,18 +44,21 @@ GUIDE = (
 class VoiceInteraction:
     """Stands in for a slash command's interaction, so voice runs the same code.
 
-    Voice has no private replies, so those are posted and removed again.
+    What was said goes on a card everyone sees. Where a slash command shows its
+    progress in a private reply, voice shows it on that card, and then the song.
     """
+    by_voice = True
 
-    def __init__(self, bot, guild, channel, user):
+    def __init__(self, bot, guild, channel, user, said=''):
         self.client = bot
         self.guild = guild
         self.channel = channel
         self.user = user
+        self.said = said
         self.response = SimpleNamespace(defer=self.defer, send_message=self.send)
         self.followup = SimpleNamespace(send=self.send)
-        self.status = None
-        self.by_voice = True  # shown on the song's card
+        self.message = None  # the card
+        self.announced = False
 
     async def defer(self, **kwargs):
         pass
@@ -63,22 +66,33 @@ class VoiceInteraction:
     async def send(self, content=None, *, embed=None, ephemeral=False, seconds=NOTICE_SECONDS, **kwargs):
         return await self.channel.send(content, embed=embed, delete_after=seconds if ephemeral else None)
 
+    async def show(self, *lines, what='', embed=None):
+        """Post the card, or change what's under the command."""
+        said = discord.utils.escape_markdown(shorten(self.said, 200))
+        shown = card('mic', f"{discord.utils.escape_markdown(self.user.display_name)} used a voice command{what}",
+                     f"> Don'Ju{', ' + said if said else ''}", *lines)
+        if embed:
+            if embed.thumbnail.url:
+                shown.set_thumbnail(url=embed.thumbnail.url)
+            for field in embed.fields:
+                shown.add_field(name=field.name, value=field.value, inline=field.inline)
+        if self.message:
+            with contextlib.suppress(discord.NotFound):
+                return await self.message.edit(embed=shown)
+        self.message = await self.channel.send(embed=shown)
+
+    async def announce(self, embed, what):
+        """Put what was queued on the card, under what was said."""
+        self.announced = True
+        # Without its own heading, which the card's replaces
+        await self.show('', *embed.description.split('\n')[1:], what=f" to {what}", embed=embed)
+
     async def edit_original_response(self, *, content=None, embed=None, view=None):
-        if self.status:
-            await self.status.edit(content=content, embed=embed)
-        else:
-            self.status = await self.channel.send(content, embed=embed)
+        await self.show(content)
 
     async def delete_original_response(self):
-        if self.status:
-            await self.status.delete()
-            self.status = None
-
-    async def expire_status(self):
-        """What's left of the status is an error; leave it up long enough to read."""
-        if self.status:
-            with contextlib.suppress(discord.HTTPException):
-                await self.status.delete(delay=NOTICE_SECONDS)
+        if not self.announced:
+            await self.show()
 
 class Voice(commands.Cog):
     def __init__(self, bot):
@@ -140,14 +154,10 @@ class Voice(commands.Cog):
     def off(self, user):
         return f"{icon('mic_off')} Voice control is off for {discord.utils.escape_markdown(user.display_name)}."
 
-    async def show_heard(self, channel, user, text):
-        """Post what the bot heard, for everyone. Only what was said to it."""
-        name, said = (discord.utils.escape_markdown(part) for part in (user.display_name, shorten(after_name(text), 200)))
+    async def respond(self, command, interaction):
+        # Everyone sees what was said to the bot, whatever comes of it
         with contextlib.suppress(discord.HTTPException):
-            await channel.send(f"{icon('mic')} **{name}:** Don'Ju{', ' if said else ''}{said}", allowed_mentions=NO_MENTIONS)
-
-    async def respond(self, text, command, interaction):
-        await self.show_heard(interaction.channel, interaction.user, text)
+            await interaction.show()
         await self.run(command, interaction)
 
     def begin(self, guild, channel, user):
@@ -194,12 +204,13 @@ class Voice(commands.Cog):
                 if not command:
                     continue
                 commands_heard += 1
+                interaction = VoiceInteraction(self.bot, guild, channel, user, after_name(text))
                 if command[0] == 'unlisten':
-                    await self.show_heard(channel, user, text)
+                    await interaction.show()
                     await channel.send(self.off(user), allowed_mentions=NO_MENTIONS)
                     break
                 # In the background: finding a song takes seconds, and "skip" shouldn't wait for it
-                self.spawn(self.respond(text, command, VoiceInteraction(self.bot, guild, channel, user)))
+                self.spawn(self.respond(command, interaction))
         except Exception as e:
             log.warning(f"Voice control failed: {e!r}")
             with contextlib.suppress(discord.HTTPException):
@@ -262,7 +273,6 @@ class Voice(commands.Cog):
                         await music.radio.callback(music, interaction, argument)
                     else:
                         await self.radio_from_current(interaction)
-                await interaction.expire_status()
             elif name == 'remove':
                 await self.remove(interaction, argument)
             elif name == 'help':

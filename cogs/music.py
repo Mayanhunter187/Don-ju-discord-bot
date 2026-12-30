@@ -202,6 +202,13 @@ def artist_mix(artist, found, mixes):
     turns = [entry for pair in itertools.zip_longest(own, similar) for entry in pair if entry]
     return turns
 
+async def announce(interaction, embed, what):
+    """Tell the channel what was queued. Voice control adds it to the card with what was said."""
+    if getattr(interaction, 'by_voice', False):
+        await interaction.announce(embed, what)
+    else:
+        await interaction.channel.send(embed=embed)
+
 def queue_items(songs):
     """The queue as people see it: a list of lists of songs.
 
@@ -902,20 +909,23 @@ class Music(commands.Cog):
 
             await player.queue.put(data)
 
-            if not will_play_immediately:
+            by_voice = data['by_voice']
+            if not will_play_immediately or by_voice:
                 # Download it while it waits its turn
-                if not is_cache_hit:
+                if not is_cache_hit and not will_play_immediately:
                     self.bot.loop.create_task(self.prefetch(data))
 
                 embed = card('added', "Added to the queue", f"**{link(data['title'], data['webpage_url'])}**",
-                             artist_line(data), queued_by(data),
-                             meta(data.get('view_count') is not None and f"{fmt_count(data['view_count'])} views",
-                                  data.get('like_count') is not None and f"{fmt_count(data['like_count'])} likes"),
+                             artist_line(data), None if by_voice else queued_by(data),
+                             meta(not by_voice and data.get('view_count') is not None and f"{fmt_count(data['view_count'])} views",
+                                  not by_voice and data.get('like_count') is not None and f"{fmt_count(data['like_count'])} likes"),
                              meta(fmt_duration(data['duration']) if data.get('duration') else None,
-                                  f"#{player.queue.qsize()} in the queue",
+                                  "Playing now" if will_play_immediately else f"#{player.queue.qsize()} in the queue",
                                   "Cached" if is_cache_hit else "Downloading"),
                              thumbnail=data.get('thumbnail'))
-                await interaction.channel.send(embed=embed)
+                if by_voice:
+                    add_song_stats(embed, data, self.stats.plays(data.get('id')))
+                await announce(interaction, embed, "play a song" if will_play_immediately else "queue up a song")
 
             # The status message was only for the requester; remove it
             try:
@@ -1017,11 +1027,11 @@ class Music(commands.Cog):
             self.prefetch_next(player)
 
         added = f"{len(songs)} of {total}" if total and total > len(songs) else str(len(songs))
-        embed = card(kind, title, description, queued_by(songs[0]),
-                     meta(f"{added} songs added"),
+        embed = card(kind, title, description, None if songs[0]['by_voice'] else queued_by(songs[0]),
+                     meta(f"{added} song{'' if added == '1' else 's'} added"),
                      meta(len(songs) == PLAYLIST_MAX_SONGS and f"Up to {PLAYLIST_MAX_SONGS} songs at a time",
                           skipped and f"Skipped {skipped} unavailable or over {MAX_SONG_SECONDS // 60} minutes"))
-        await interaction.channel.send(embed=embed)
+        await announce(interaction, embed, f"queue up a {kind}")
 
         # The status message was only for the requester; remove it
         with contextlib.suppress(discord.HTTPException):
