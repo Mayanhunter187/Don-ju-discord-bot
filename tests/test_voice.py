@@ -443,7 +443,7 @@ async def test_skip_a_playlist_or_everything(room):
 
 async def test_playing_and_queue(room):
     assert 'Now playing' in await say(room, "Don'Ju, what's playing?")
-    assert room.player.card.text.startswith('### ▶️ [Now](u)') and '`0:20 / 1:00`' in room.player.card.text
+    assert room.player.card.text.startswith('### ▶️ Now playing\n**[Now](u)**') and '`0:20 / 1:00`' in room.player.card.text
     text = await say(room, "Don'Ju, show the queue")
     assert 'Bee (2 songs)' in text and '5 songs' in text
 
@@ -607,7 +607,7 @@ async def test_pause_keeps_the_position(room):
     await say(room, "Don'Ju, pause")
     room.player.paused_at -= 5
     assert room.player.paused and room.player.position() == pytest.approx(15, abs=1)
-    assert '### ⏸️ ' in room.music.player_card(room.player)[0].description and '-# Paused' in room.music.player_card(room.player)[0].description
+    assert '### ⏸️ Paused' in room.music.player_card(room.player)[0].description
     assert 'paused already' in await say(room, "Don'Ju, pause")
     await say(room, "Don'Ju, resume")
     assert not room.player.paused and room.player.position() == pytest.approx(15, abs=1)
@@ -755,7 +755,9 @@ async def test_one_player_card(room):
     assert room.player.card is not first and first.deleted
     room.player.say('⏭️ Skipped by <@1>')
     text = room.music.player_card(room.player)[0].description
-    assert 'Skipped by <@1>' in text and 'Up next' in text and '📻 Bee (2 songs)' in text and 'Volume 100%' in text
+    assert 'Skipped by <@1>' in text and '**Up next**\n• Song a\n• Song b\n• Song c\n-# and 1 more' in text and 'Volume' not in text
+    room.player.volume *= 1.5
+    assert 'Volume 150%' in room.music.player_card(room.player)[0].description
     room.player.current = None
     embed, rows = room.music.player_card(room.player)
     assert 'Nothing is playing' in embed.description and [b.name for row in rows for b in row] == ['listen']
@@ -766,10 +768,10 @@ def test_buttons_say_what_they_do(room):
     def labels():
         return [b.label for row in room.music.player_card(room.player)[1] for b in row]
 
-    assert labels() == ['Back', 'Pause', 'Skip', 'Stop', 'Queue', 'Shuffle', 'Repeat', 'Quieter', 'Louder', 'Voice on']
+    assert labels() == ['Back', 'Pause', 'Skip', 'Stop', 'Queue', 'Shuffle', 'Repeat', 'Stop listening']
     room.player.paused_at, room.player.repeat = 1, 'song'
     room.music.prefs(9).on = False
-    assert {'Resume', 'Repeating song', 'Voice off'} <= set(labels())
+    assert {'Resume', 'Repeating song', 'Start listening'} <= set(labels())
 
 async def test_a_card_from_before_the_panels_is_replaced(room):
     await room.player.show_card()

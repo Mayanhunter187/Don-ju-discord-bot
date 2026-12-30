@@ -71,7 +71,7 @@ def card(name, heading, *lines, thumbnail=None, image=None):
     return embed
 
 def panel(embed, *rows):
-    """A card as one of Discord's panels, which can hold buttons. A line of --- becomes a divider."""
+    """A card as one of Discord's panels, which can hold buttons. A line of --- becomes a divider, a picture goes above the first."""
     text = embed.description or ''
     if len(text) > PANEL_TEXT:
         text = text[:PANEL_TEXT].rsplit('\n', 1)[0] + '\n...'
@@ -79,6 +79,8 @@ def panel(embed, *rows):
     first = ui.TextDisplay(first)
     box = ui.Container(accent_colour=embed.colour)
     box.add_item(ui.Section(first, accessory=ui.Thumbnail(embed.thumbnail.url)) if embed.thumbnail.url else first)
+    if embed.image.url:
+        box.add_item(ui.MediaGallery(discord.MediaGalleryItem(embed.image.url)))
     for other in others:
         box.add_item(ui.Separator())
         box.add_item(ui.TextDisplay(other))

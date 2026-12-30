@@ -1111,9 +1111,9 @@ class Music(commands.Cog):
         rows = player_rows(player, voice=bool(voice), listening=listening)
         note = player.note[0] if player.note and time.monotonic() - player.note[1] < NOTE_SECONDS else None
         note = note and f"-# {note}"
-        status = meta(player.paused and "Paused", f"Volume {round(player.volume / NORMAL_VOLUME * 100)}%",
-                      {'song': "Repeating this song", 'queue': "Repeating the queue"}.get(player.repeat),
-                      voice and ("Listening for \"Don'Ju\"" if listening else "Voice control is off"))
+        # Only what's different from usual; the buttons show the rest
+        volume = round(player.volume / NORMAL_VOLUME * 100)
+        status = meta(volume != 100 and f"Volume {volume}%")
         source = player.current
         if not source:
             if player.loading:
@@ -1128,16 +1128,17 @@ class Music(commands.Cog):
         if source.duration:
             bar = (f"{progress_bar(player.position(), source.duration)}  "
                    f"`{fmt_duration(min(player.position(), source.duration))} / {fmt_duration(source.duration)}`")
-        items = queue_items(player.queue._queue)
-        coming = [f"`{i}.` {discord.utils.escape_markdown(decorate(shorten(item_title(item), 60)))}"
-                  for i, item in enumerate(items[:UP_NEXT_SHOWN], 1)]
+        waiting = player.queue._queue
+        coming = [f"• {discord.utils.escape_markdown(shorten(song.get('title') or 'Unknown Title', 60))}"
+                  for song in itertools.islice(waiting, UP_NEXT_SHOWN)]
         if coming:
-            more = f" and {len(items) - UP_NEXT_SHOWN} more" if len(items) > UP_NEXT_SHOWN else ''
-            coming = ['---', f"**Up next**{more}", *coming]
+            more = len(waiting) - len(coming)
+            coming = ['---', "**Up next**", *coming, more > 0 and f"-# and {more} more"]
         queued = queued_by(source.data)
-        return card('pause' if player.paused else 'play', link(shorten(source.title, 100), source.webpage_url),
-                    artist_line(source.data), song_stats(source.data, self.stats.plays(source.data.get('id'))),
-                    queued and f"-# {queued}", '---', bar, *coming, '---', note, status, thumbnail=source.thumbnail), rows
+        return card('pause' if player.paused else 'play', "Paused" if player.paused else "Now playing",
+                    f"**{link(shorten(source.title, 100), source.webpage_url)}**", artist_line(source.data),
+                    song_stats(source.data, self.stats.plays(source.data.get('id'))), queued and f"-# {queued}",
+                    '---', bar, note, status, *coming, image=source.thumbnail), rows
 
     async def queue_song(self, interaction: discord.Interaction, query: str, front=False):
         """Look a song up by URL and add it to the guild's queue."""

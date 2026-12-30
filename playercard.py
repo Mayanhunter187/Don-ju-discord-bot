@@ -16,11 +16,9 @@ BUTTONS = {
     'pause': ('pause', 0, True, lambda music, press: music.toggle_pause(press)),
     'skip': ('skip', 0, True, lambda music, press: music.skip.callback(music, press)),
     'stop': ('stop', 0, True, lambda music, press: music.stop.callback(music, press)),
-    'queue': ('queue', 0, False, lambda music, press: music.queue_info.callback(music, press)),
+    'queue': ('queue', 1, False, lambda music, press: music.queue_info.callback(music, press)),
     'shuffle': ('shuffle', 1, True, lambda music, press: music.shuffle.callback(music, press)),
     'repeat': ('repeat', 1, True, lambda music, press: music.repeat.callback(music, press, 'next')),
-    'quieter': ('quieter', 1, True, lambda music, press: music.change_volume(press, 'down')),
-    'louder': ('louder', 1, True, lambda music, press: music.change_volume(press, 'up')),
     'listen': ('mic', 1, False, lambda music, press: music.bot.get_cog('Voice').toggle(press)),
     'undo': ('undo', 2, False, lambda music, press: music.undo.callback(music, press)),
 }
@@ -64,7 +62,7 @@ class Control(ui.Button):
         elif name == 'repeat' and player and player.repeat != 'off':
             label = f'Repeating {player.repeat}'
         elif name == 'listen':
-            label = 'Voice on' if listening else 'Voice off'
+            label = 'Stop listening' if listening else 'Start listening'
         elif name == 'undo':
             label = 'Bring them back'
         # The same id on every card, so cards from before an update keep working
