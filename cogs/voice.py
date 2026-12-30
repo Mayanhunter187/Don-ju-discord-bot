@@ -31,7 +31,8 @@ NOTICE_SECONDS = 15  # how long messages only meant for the speaker stay up
 GUIDE = (
     "Start with **\"Don'Ju\"**, then:\n"
     "• **play** and a song name, or **play something random**\n"
-    "• **radio** and a song name, or **play songs like** and a name\n"
+    "• **radio** and a song name, or **songs like** and a name\n"
+    "• **radio** or **more like this** for songs like the one playing\n"
     "• **skip** or **next**\n"
     "• **stop** (clears the queue, like /stop)\n"
     "• **what's playing**, **show the queue**, **stats**\n"
@@ -235,8 +236,10 @@ class Voice(commands.Cog):
                         await music.play_first(interaction, argument)
                     elif name == 'random':
                         await music.play.callback(music, interaction, 'random')
-                    else:
+                    elif argument:
                         await music.radio.callback(music, interaction, argument)
+                    else:
+                        await self.radio_from_current(interaction)
                 await interaction.expire_status()
             elif name == 'remove':
                 await self.remove(interaction, argument)
@@ -251,6 +254,13 @@ class Voice(commands.Cog):
             log.error(f"Voice command {name} failed: {e!r}")
             with contextlib.suppress(discord.HTTPException):
                 await interaction.send(err(f"Something went wrong with that {name}."), ephemeral=True)
+
+    async def radio_from_current(self, interaction):
+        player = self.music.players.get(interaction.guild.id)
+        if not player or not player.current:
+            return await interaction.send(err("Nothing is playing. Say **radio** and a song name."), ephemeral=True)
+        # It's playing already, so only the similar songs are added
+        await self.music.queue_radio(interaction, player.current.webpage_url, include_song=False)
 
     async def remove(self, interaction, argument):
         player = self.music.players.get(interaction.guild.id)

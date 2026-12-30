@@ -10,6 +10,10 @@ WAKE = re.compile(
 # Only these may follow "skip" and "stop", so "Don'Ju, stop being weird" doesn't clear the queue
 FILLER = r"(?:\W+(?:this|that|the|it|one|song|track|music|playing|now|please))*"
 
+# "songs like", "play some more music like", "more like"
+SIMILAR = (r"(?:(?:play|start|put on)\W+)?(?:(?:(?:some|more)\W+)*(?:songs|music|something|stuff)|(?:some\W+)?more)"
+           r"\W+(?:like|similar to)")
+THIS = r"(?:\W+(?:this|that|it|the current)(?:\W+(?:song|one|track))?(?:\W+please)?)"
 # First match wins; a group is the command's argument
 RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
     ('stats', r"(?:(?:show|open)\W+(?:me\W+)?(?:the\W+)?)?(?:stats|statistics)"),
@@ -21,10 +25,13 @@ RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
     ('queue', r"(?:(?:show|open|what's|what is|whats)\W+(?:me\W+)?(?:in\W+|on\W+)?(?:the\W+)?)?(?:queue|cue|q)|"
               r"(?:what's|what is|whats) (?:up )?next"),
     ('remove', r"(?:remove|delete)\W+(.+)"),
+    # No argument: like the song that's playing
+    ('radio', r"(?:(?:play|start|put on|turn on)\W+)?(?:(?:a|the)\W+)?radio(?:\W+(?:of|for|from|with|like))?" + THIS + "?|"
+              + SIMILAR + THIS),
     # Not "play radio ...": that may be a song, like Radio Ga Ga
     ('radio', r"radio\W+(?:(?:of|for|from|with|like)\W+)?(.+)|"
               r"(?:play|start|put on)\W+(?:(?:a|the)\W+)?radio\W+(?:of|for|from|with|like)\W+(.+)|"
-              r"(?:play|start|put on)\W+(?:(?:some|more)\W+)?(?:songs|music|something|stuff) (?:like|similar to)\W+(.+)"),
+              + SIMILAR + r"\W+(.+)"),
     ('random', r"play\W+(?:(?:something|anything|a)\W+)?random(?:\W+(?:song|one|music))?"),
     ('play', r"(?:play|put on)\W+(.+)"),
     ('help', r"help.*"),

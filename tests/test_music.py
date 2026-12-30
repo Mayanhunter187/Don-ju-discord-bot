@@ -2,6 +2,7 @@ import asyncio
 import os
 import types
 import weakref
+from types import SimpleNamespace
 
 import pytest
 
@@ -426,6 +427,38 @@ async def test_radio_songs_form_one_group(monkeypatch):
     await music_cog.queue_radio(FakeInteraction(), 'https://youtu.be/dQw4w9WgXcQ')
     items = music.queue_items(music_cog.players[1].queue._queue)
     assert [music.item_title(item) for item in items] == ['📻 Song dQw4w9WgXcQ (3 songs)']
+
+
+async def test_radio_from_the_current_song_leaves_it_out(monkeypatch):
+    async def playlist_info(url):
+        return {'title': 'Mix', 'entries': [entry('dQw4w9WgXcQ'), entry('b'), entry('c')]}
+
+    monkeypatch.setattr(music, 'playlist_info', playlist_info)
+    music_cog = full_cog()
+    await music_cog.queue_radio(FakeInteraction(), 'https://youtu.be/dQw4w9WgXcQ', include_song=False)
+    assert [song['id'] for song in music_cog.players[1].queue._queue] == ['b', 'c']
+
+
+async def test_join_says_when_the_voice_server_cannot_be_reached():
+    sent = []
+
+    async def nothing(**kwargs):
+        pass
+
+    async def send(content=None, **kwargs):
+        sent.append(content)
+
+    async def connect():
+        raise TimeoutError
+
+    music_cog = full_cog()
+    music_cog.get_player = lambda interaction: None
+    channel = SimpleNamespace(name='General', connect=connect)
+    interaction = SimpleNamespace(
+        response=SimpleNamespace(defer=nothing), followup=SimpleNamespace(send=send),
+        guild=SimpleNamespace(voice_client=None), user=SimpleNamespace(voice=SimpleNamespace(channel=channel)))
+    assert await music_cog.join(interaction) is False
+    assert "couldn't connect" in sent[-1]
 
 
 class FakeStore:

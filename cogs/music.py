@@ -857,7 +857,7 @@ class Music(commands.Cog):
                                description=f"**{link(shorten(data.get('title') or 'Playlist', 200), data.get('webpage_url'))}**",
                                skipped=skipped, total=data.get('playlist_count'))
 
-    async def queue_radio(self, interaction: discord.Interaction, search: str):
+    async def queue_radio(self, interaction: discord.Interaction, search: str, include_song=True):
         """Queue a song and similar ones, from the Mix YouTube makes for it."""
         await interaction.edit_original_response(content=f"{icon('radio')} **Tuning the radio...**", view=None, embed=None)
         try:
@@ -885,6 +885,8 @@ class Music(commands.Cog):
         if not any(song['id'] != video_id for song in songs):
             await interaction.edit_original_response(content=err("YouTube has no similar songs for that one. Try another song."))
             return
+        if not include_song:
+            songs = [song for song in songs if song['id'] != video_id]
         seed = next((entry for entry in data['entries'] if entry.get('id') == video_id), {})
         name = shorten(seed.get('title') or data.get('title') or 'that song', 200)
         await self.queue_songs(interaction, songs, kind='radio', title="Radio added", name=f"📻 {name}",
@@ -1011,7 +1013,14 @@ class Music(commands.Cog):
                 return False
             connecting_embed = card('music', f"Joining {interaction.user.voice.channel.name}")
             await interaction.followup.send(embed=connecting_embed, ephemeral=True)
-            await interaction.user.voice.channel.connect()
+            try:
+                await interaction.user.voice.channel.connect()
+            except TimeoutError:
+                # Discord picks the voice server, and its port may be blocked on the way out
+                log.error("Could not reach Discord's voice server (its address is in the 'Voice handshake' line above)")
+                await interaction.followup.send(err("I couldn't connect to Discord's voice server. Try again in a moment."),
+                                                ephemeral=True)
+                return False
 
         return True
 

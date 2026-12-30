@@ -32,6 +32,20 @@ PCM = b'\x01\x00' * 2 * hearing.FRAME_SAMPLES
     ("Don'Ju radio Closer to the Sun", ('radio', 'Closer to the Sun')),
     ("Don'Ju, play a radio for Mona June", ('radio', 'Mona June')),
     ("Don'Ju play songs like Mona June", ('radio', 'Mona June')),
+    ("Don'Ju, songs like Mona June.", ('radio', 'Mona June')),
+    ("Don'Ju play some more music like Mona June", ('radio', 'Mona June')),
+    ("Don'Ju more like Mona June", ('radio', 'Mona June')),
+    ("Don'Ju, songs like This Love", ('radio', 'This Love')),
+    ("Don'Ju radio That's Life", ('radio', "That's Life")),
+    ("Don'Ju, start a radio for It Must Be Love", ('radio', 'It Must Be Love')),
+    ("Don'Ju, radio.", ('radio', '')),
+    ("Don'Ju start radio", ('radio', '')),
+    ("Don'Ju, play the radio", ('radio', '')),
+    ("Don'Ju, radio this song", ('radio', '')),
+    ("Don'Ju start a radio from this one", ('radio', '')),
+    ("Don'Ju, play more like this.", ('radio', '')),
+    ("Don'Ju more songs like this one please", ('radio', '')),
+    ("Don'Ju play something like that", ('radio', '')),
     ("Don'Ju, what's playing?", ('playing', '')),
     ("Don'Ju, what song is this?", ('playing', '')),
     ("Don'Ju show me the queue", ('queue', '')),
@@ -287,6 +301,21 @@ async def test_radio_random_and_errors(room):
 
     room.music.queue_radio = broken
     assert 'Something went wrong' in await say(room, "Don'Ju, radio Mona June")
+
+async def test_radio_from_the_current_song(room):
+    calls = []
+
+    async def queue_radio(interaction, search, include_song=True):
+        calls.append((search, include_song))
+
+    room.music.queue_radio = queue_radio
+    player = room.music.players[room.guild.id]
+    player.current = SimpleNamespace(webpage_url='https://www.youtube.com/watch?v=now', title='Now')
+    await say(room, "Don'Ju, more like this")
+    assert calls == [('https://www.youtube.com/watch?v=now', False)]
+    player.current = None
+    assert 'Nothing is playing' in await say(room, "Don'Ju, radio")
+    assert len(calls) == 1
 
 async def test_unknown_and_help_are_removed_again(room):
     assert "don't know that one" in await say(room, "Don'Ju is broken again")
