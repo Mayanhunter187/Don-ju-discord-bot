@@ -81,12 +81,17 @@ class Stats:
                 others.update(other.get('songs', {}))
         self.other_songs = others
 
-    async def run(self):
+    async def run(self, saved):
+        """Save every minute, then call saved."""
         while True:
             try:
                 await self.save()
             except Exception as e:
                 log.warning(f"Could not save the stats: {e!r}")
+            try:
+                await saved()
+            except Exception as e:
+                log.warning(f"Could not show the stats: {e!r}")
             await asyncio.sleep(SAVE_EVERY)
 
     async def totals(self):

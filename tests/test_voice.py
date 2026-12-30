@@ -389,10 +389,6 @@ async def room(monkeypatch):
     cog.save_state = lambda: None
     cog.prefetch_next = lambda player: None
 
-    async def default_status():
-        pass
-
-    cog.set_default_status = default_status
     bot = SimpleNamespace(get_cog=lambda name: {'Music': cog, 'Voice': spoken, 'Playlists': library}[name],
                           loop=SimpleNamespace(create_task=asyncio.ensure_future), voice_clients=[])
     cog.bot = bot

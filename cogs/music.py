@@ -688,8 +688,6 @@ class MusicPlayer:
                 if self.radio:
                     self.radio.hear([song])
 
-                # Set bot status to "Listening to [Song Name]"
-                await self.bot.change_presence(activity=discord.Activity(type=discord.ActivityType.listening, name=source.title))
 
                 # Partway in, it's still the song the card shows
                 await self.show_card(repost=not start_at)
@@ -739,7 +737,6 @@ class MusicPlayer:
                     self.queue.put_nowait(song)
                 if self.remember:
                     self.history = [*self.history, song][-HISTORY_SONGS:]
-            await self.music.set_default_status()
             self.music.save_state()
             if self.queue.empty():
                 self.refresh()  # shows that nothing is playing
@@ -876,6 +873,7 @@ class Music(commands.Cog):
         self.stats_task = None
         self.voice_rooms = {}  # guild id -> where voice control is on (cogs/voice.py)
         self.voice_prefs = {}  # guild id -> whether it should be on, who opted out, who was told
+        self.status = None  # the line under the bot's name
         self.tastes = {}  # guild id -> what people there like (radio.py)
         self.left_queues = {}  # guild id -> the queue when the bot left, for /undo
         self.idle_task = None
@@ -1190,25 +1188,31 @@ class Music(commands.Cog):
             await player.close(why)
         self.save_state()
 
-        # Reset status if no other guilds are playing
-        if not any(p.guild.voice_client and p.guild.voice_client.is_playing() for p in self.players.values()):
-            await self.set_default_status()
-
-    async def set_default_status(self):
-        """Sets the bot's status to the default 'The Don'ju'."""
-        await self.bot.change_presence(activity=discord.Game(name="The Don'ju | /help"))
+    async def show_status(self, again=False):
+        """The line under the bot's name: totals over every server and both bots. again: Discord forgot it."""
+        status = "The Don'ju | /help"
+        if self.stats.loaded:  # else the song store is down
+            totals = await self.stats.totals()
+            usage = await self.song_store.usage() if self.song_store else None
+            status = f"🎧 {totals['listeners']} listening • {totals['played']:,} played"
+            if usage:
+                status += f" • {usage[0]:,} cached"
+        if again or status != self.status:
+            await self.bot.change_presence(activity=discord.CustomActivity(name=status))
+            self.status = status
 
     @commands.Cog.listener()
     async def on_ready(self):
-        """Sets default status when cog is ready."""
-        await self.set_default_status()
+        """Pick up where the bot left off, the first time it's connected."""
         # on_ready fires again on every gateway reconnect; only restore once
         if not self.state_loaded:
             self.state_loaded = True
             # During a handover this replica connects before it's in charge
             await self.bot.active.wait()
-            self.stats_task = asyncio.create_task(self.stats.run())
+            self.stats_task = asyncio.create_task(self.stats.run(self.show_status))
             await self.load_state()
+        elif self.bot.active.is_set():
+            await self.show_status(again=True)
 
     def get_player(self, interaction):
         """The guild's player, created (bound to this text channel) if there isn't one."""

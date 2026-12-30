@@ -104,3 +104,27 @@ async def test_stats_card(tmp_path, monkeypatch):
         await cog.send_stats(types.SimpleNamespace(response=types.SimpleNamespace(defer=defer),
                                                    followup=types.SimpleNamespace(send=send)))
         assert '**2** listening now' in sent[0] and cached in sent[0] and '**2** servers' in sent[0]
+
+async def test_the_status_shows_totals_and_only_changes_when_they_do():
+    shown = []
+
+    async def change_presence(activity):
+        shown.append(activity.name)
+
+    cog = object.__new__(music.Music)
+    cog.song_store, cog.status = Store(), None
+    cog.bot = bot(1, [channel(5, 2)])
+    cog.bot.change_presence = change_presence
+    cog.stats = Stats(cog.bot, cog.song_store)
+    await cog.show_status()
+    assert shown == ["The Don'ju | /help"]  # the totals aren't read yet
+    cog.stats.song_started('a')
+    await cog.stats.save()
+    await cog.show_status()
+    await cog.show_status()
+    assert shown[1:] == ['🎧 2 listening • 1 played • 61 cached']
+    await cog.show_status(again=True)
+    assert len(shown) == 3
+    cog.song_store.up = False
+    await cog.show_status()
+    assert shown[-1] == '🎧 2 listening • 1 played'
