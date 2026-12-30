@@ -16,12 +16,11 @@ BUTTONS = {
     'pause': ('pause', 0, True, lambda music, press: music.toggle_pause(press)),
     'skip': ('skip', 0, True, lambda music, press: music.skip.callback(music, press)),
     'stop': ('stop', 0, True, lambda music, press: music.stop.callback(music, press)),
-    'queue': ('queue', 0, False, lambda music, press: music.queue_info.callback(music, press)),
+    'queue': ('queue', 1, False, lambda music, press: music.queue_info.callback(music, press)),
     'shuffle': ('shuffle', 1, True, lambda music, press: music.shuffle.callback(music, press)),
     'repeat': ('repeat', 1, True, lambda music, press: music.repeat.callback(music, press, 'next')),
-    'quieter': ('quieter', 1, True, lambda music, press: music.change_volume(press, 'down')),
-    'louder': ('louder', 1, True, lambda music, press: music.change_volume(press, 'up')),
     'listen': ('mic', 1, False, lambda music, press: music.bot.get_cog('Voice').toggle(press)),
+    'undo': ('undo', 2, False, lambda music, press: music.undo.callback(music, press)),
 }
 
 
@@ -57,8 +56,17 @@ class Control(ui.Button):
             picture = 'play'
         if name == 'listen' and not listening:
             picture = 'mic_off'
+        label = name.capitalize()
+        if name == 'pause' and player and player.paused:
+            label = 'Resume'
+        elif name == 'repeat' and player and player.repeat != 'off':
+            label = f'Repeating {player.repeat}'
+        elif name == 'listen':
+            label = 'Stop listening' if listening else 'Start listening'
+        elif name == 'undo':
+            label = 'Bring them back'
         # The same id on every card, so cards from before an update keep working
-        super().__init__(emoji=icon(picture), row=row, custom_id=f'don-ju:{name}',
+        super().__init__(emoji=icon(picture), label=label, row=row, custom_id=f'don-ju:{name}',
                          disabled=bool(player and needs_song and not player.current))
         self.name = name
 
@@ -79,12 +87,28 @@ class Control(ui.Button):
             player.say(f"{press.did} by {interaction.user.mention}")
 
 
+def player_rows(player, *, voice, listening):
+    """The buttons for the player card. Without a song, only the ones that do something."""
+    if player.current or player.loading:
+        names = [name for name in BUTTONS if name != 'undo']
+    else:
+        names = ['undo'] if player.dropped else []
+        names.append('listen')
+    rows = {}
+    for name in names:
+        if name != 'listen' or voice:
+            row = BUTTONS[name][1] if player.current or player.loading else 0
+            rows.setdefault(row, []).append(Control(name, player, listening))
+    return list(rows.values())
+
+
 class PlayerButtons(ui.View):
-    def __init__(self, player=None, *, voice=True, listening=True):
+    """Answers for the buttons on every player card, also ones from before a restart."""
+
+    def __init__(self):
         super().__init__(timeout=None)
         for name in BUTTONS:
-            if name != 'listen' or voice:
-                self.add_item(Control(name, player, listening))
+            self.add_item(Control(name))
 
     async def interaction_check(self, interaction):
         # During a handover both replicas are connected and get every press

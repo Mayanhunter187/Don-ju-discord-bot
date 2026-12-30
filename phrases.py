@@ -29,6 +29,10 @@ QUEUE_WORDS = r"(?:\W+(?:the|this|that|it|them|my|whole|entire|queue|cue|list|so
 
 # First match wins; a group is the command's argument
 RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
+    ('radio', r"(?:play|make|do|turn)\W+(?:it|this|that)\W+(?:like|into|as)\W+(?:(?:a|the)\W+)?radio(?:\W+please)?"),
+    # "play stick figure and slightly stoopid but make it like a radio"
+    ('radio', r"(?:play|start|put on|make|create)\W+(?:(?:me|us)\W+)?(.+?)\W+(?:(?:but|and)\W+)?(?:(?:make|do|play|turn)\W+(?:it|that)\W+)?"
+              r"(?:like|into|as)\W+(?:(?:a|the)\W+)?radio(?:\W+(?:station|please))*"),
     ('stats', r"(?:(?:show|open)\W+(?:me\W+)?(?:the\W+)?)?(?:stats|statistics)"),
     ('unlisten', r"(?:(?:stop|quit)\W+listening|don't\W+listen)(?:\W+to\W+(me)\b)?.*"),
     # There's no leaving by voice; this only says so
@@ -69,10 +73,15 @@ RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
     ('queue', r"(?:(?:show|open|what's|what is|whats)\W+(?:me\W+)?(?:in\W+|on\W+)?(?:the\W+)?)?(?:queue|cue|q)|"
               r"(?:what's|what is|whats) (?:up )?next"),
     ('remove', r"(?:remove|delete)\W+(.+)"),
+    ('playlists', r"(?:(?:show|list|open|what are)\W+(?:me\W+)?)?(?:(?:the|my|our|your|saved|all)\W+)*playlists|(?:what|which) playlists.*"),
+    ('saveplaylist', r"save\W+(?:(?:this|that|it|these|the|my)\W+)?(?:(?:songs?|queue|cue|radio|playlist|music|mix)\W+)?as\W+"
+                     r"(?:(?:a|the|my)\W+)?(?:playlist\W+)?(?:(?:called|named)\W+)?(.+)"),
+    ('makeplaylist', r"(?:make|create|build)\W+(?:(?:me|us)\W+)?(?:(?:a|an|the|another|new)\W+)*playlist\W+(?:(?:of|with|from|for|by|like|based on|out of|about)\W+)*(.+)|"
+                     r"(?:make|create|build)\W+(?:(?:me|us)\W+)?(?:(?:a|an|the|another|new)\W+)*(.+?)\W+playlist(?:\W+please)?"),
     ('playlist', r"(?:(?:play|start|put on|queue up|queue|add)\W+)?(?:(?:me|us)\W+)?(?:(?:a|the|my)\W+)?playlist\W+"
                  r"(?:(?:called|named|of|for|with|by)\W+)?(.+)|"
                  r"(?:play|start|put on|queue up|queue|add)\W+(?:(?:me|us)\W+)?(?:(?:a|an|the|my|some)\W+)?"
-                 r"(?!(?:a|an|the|my|some|this|that)\W+playlist)(.+?)\W+playlist(?:\W+please)?"),
+                 r"(?!(?:a|an|the|my|some|this|that)\W+playlist)(.+?)\W+playlists?(?:\W+please)?"),
     # No argument: like the song that's playing
     ('radio', r"(?:(?:play|start|put on|turn on|make|create)\W+)?(?:(?:me|us)\W+)?(?:(?:a|the)\W+)?radio(?:\W+(?:of|for|from|with|like))?" + THIS + "?|"
               + SIMILAR + THIS),
@@ -86,6 +95,12 @@ RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
     # "play some songs by Bassnectar", "the artist Bassnectar"
     ('radio', r"(?:(?:play|start|put on|make|create)\W+)?(?:(?:me|us)\W+)?(?:(?:some|more|the)\W+)*(?:songs|music|stuff) (?:by|from)\W+(.+)|"
               r"(?:(?:play|start|put on|make|create)\W+)?(?:(?:a|an|the)\W+)?artist(?:\W+radio)?(?:\W+(?:for|of|from))?\W+(.+)"),
+    # Steer the radio that's on
+    ('more', r"(?:play\W+)?(?:(?:some|a bit|a little|a lot)\W+)*more\W+(?:(?:of|songs by|music by|from)\W+)?(?!(?:songs?|music|like|similar|volume|stuff|than)\b)(.+)"),
+    ('less', r"(?:(?:play\W+)?less|no more|not so much)\W+(?!than\b)(?:(?:of|songs by|music by|from)\W+)?(.+)"),
+    # "play stick figure radio", but not "play a song on the radio" or the song Car Radio
+    ('radio', r"(?:play|put on)\W+(?:(?:me|us)\W+)?(?:(?:a|an|some)\W+)?(?!car\W+radio)"
+              r"(?!.*\b(?:the|my|on|a|your|this)\W+radio)(.+?)\W+radio(?:\W+(?:station|please))*"),
     ('playnext', r"(?:play|queue|add|put)\W+(.+?)\W+(?:next|after this)(?:\W+please)?"),
     ('random', r"play\W+(?:(?:something|anything|a)\W+)?random(?:\W+(?:song|one|music))?"),
     ('play', r"(?:play|put on)\W+(.+)"),
@@ -144,10 +159,10 @@ def words(text):
     return re.findall(r"\w+", text.lower())
 
 def skip_count(said):
-    """What to skip: a number of songs (1 if they didn't say), 'all', or 'playlist' for the rest of a playlist or radio."""
+    """What to skip: a number of songs (1 if they didn't say), 'all', 'radio', or 'playlist' for the rest of what's on."""
     said = said.strip().lower()
     if said in ('playlist', 'radio'):
-        return 'playlist'
+        return said
     if said in ('all', 'everything'):
         return 'all'
     return max(int(said) if said.isdecimal() else COUNTS.get(said, 1), 1)

@@ -157,7 +157,7 @@ async def heartbeat():
 def self_check():
     """Fail now if this version can't work. A pod that fails never becomes ready,
     so the rollout stops there and the old version keeps playing."""
-    for name in ('cogs.music', 'cogs.help'):
+    for name in ('cogs.music', 'cogs.playlists', 'cogs.help'):
         importlib.import_module(name)
     discord.opus.Encoder()
     for command in (['ffmpeg', '-version'], ['node', '--version'], [sys.executable, youtube.__file__]):
