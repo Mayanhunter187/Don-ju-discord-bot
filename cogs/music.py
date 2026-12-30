@@ -16,12 +16,13 @@ import time
 import uuid
 import weakref
 from collections import Counter
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import metrics
 import songstore
 import youtube
 from genres import find_genre
+from phrases import skip_count
 from stats import Stats
 from style import card, decorate, err, icon, meta, progress_bar
 
@@ -43,6 +44,9 @@ ytdl_slots = asyncio.Semaphore(2)
 # An artist radio starts from this many of their songs, and skips clips shorter than this
 ARTIST_SEEDS = 3
 RADIO_MIN_SECONDS = 60
+# A playlist asked for by name: how many search results to try, and the fewest songs one needs
+PLAYLIST_TRIES = 3
+PLAYLIST_FOUND_MIN = 3
 # A genre radio starts from this many hour-long mixes of it: what YouTube puts next
 # to those stays in the genre, next to a hit it drifts off to other hits
 GENRE_SEEDS = 4
@@ -64,7 +68,8 @@ CACHE_TEMP_SUFFIXES = ('.part', '.ytdl', '.temp')
 MAX_SONG_SECONDS = 600
 
 # A playlist or radio adds at most this many songs
-PLAYLIST_MAX_SONGS = 25
+RADIO_MAX_SONGS = 25
+PLAYLIST_MAX_SONGS = 100
 
 # Fields of a song's info dict kept in the saved queue. The full dict is
 # hundreds of KB, too big for the ConfigMap the queue is saved to.
@@ -159,8 +164,8 @@ def youtube_video_id(url):
             video_id = path[1]
     return video_id if video_id and re.fullmatch(r'[0-9A-Za-z_-]{11}', video_id) else None
 
-def playlist_songs(entries):
-    """The playable songs of a playlist, up to PLAYLIST_MAX_SONGS, and how many were passed over.
+def playlist_songs(entries, limit=RADIO_MAX_SONGS):
+    """The playable songs of a playlist, up to the limit, and how many were passed over.
 
     Private and deleted videos and live streams have no length. The songs hold
     only what the playlist page shows; Music.resolve looks up the rest.
@@ -168,7 +173,7 @@ def playlist_songs(entries):
     songs = []
     skipped = 0
     for entry in entries:
-        if len(songs) == PLAYLIST_MAX_SONGS:
+        if len(songs) == limit:
             break
         duration = entry.get('duration')
         if not entry.get('id') or not duration or duration > MAX_SONG_SECONDS:
@@ -225,7 +230,7 @@ def genre_mix(mixes):
         if RADIO_MIN_SECONDS <= (entry.get('duration') or 0) <= MAX_SONG_SECONDS and channels[channel] < GENRE_SONGS_PER_CHANNEL:
             channels[channel] += 1
             songs.append(entry)
-    songs = songs[:PLAYLIST_MAX_SONGS]
+    songs = songs[:RADIO_MAX_SONGS]
     random.shuffle(songs)
     return songs
 
@@ -389,6 +394,12 @@ async def extract_info(url, **kwargs):
 async def playlist_info(url):
     """List a playlist's songs without looking each one up."""
     return await _in_slot('playlist', 'playlist', url)
+
+async def find_playlists(search):
+    """Links to the playlists YouTube finds for a name, best first."""
+    # sp: YouTube's own filter for playlists
+    data = await playlist_info('https://www.youtube.com/results?' + urlencode({'search_query': search, 'sp': 'EgIQAw=='}))
+    return [entry['url'] for entry in data['entries'] if is_playlist_url(entry.get('url') or '')]
 
 async def song_mix(video_id):
     """The Mix YouTube makes for a song."""
@@ -969,21 +980,39 @@ class Music(commands.Cog):
         except Exception as e:
             await interaction.edit_original_response(content=err(f"Something went wrong: {e}"))
 
-    async def queue_playlist(self, interaction: discord.Interaction, url: str):
-        """Add a playlist's songs to the guild's queue."""
-        await interaction.edit_original_response(content=f"{icon('loading')} **Reading the playlist...**", view=None, embed=None)
+    async def queue_playlist(self, interaction: discord.Interaction, search: str):
+        """Add a playlist's songs to the guild's queue, from a link or the best match for a name."""
+        named = not is_playlist_url(search)
+        await interaction.edit_original_response(
+            content=f"{icon('searching')} **Looking for the playlist...**" if named else f"{icon('loading')} **Reading the playlist...**",
+            view=None, embed=None)
+        songs, failed = [], False
         try:
-            data = await playlist_info(url)
+            urls = (await find_playlists(search))[:PLAYLIST_TRIES] if named else [search]
         except Exception as e:
-            log.info(f"Could not read a playlist: {e}")
-            await interaction.edit_original_response(
-                content=err("Couldn't read that playlist. It has to be public or unlisted, not private."))
+            log.info(f"Playlist search failed: {e}")
+            await interaction.edit_original_response(content=err("The search failed. Try again in a moment."))
             return
-
-        songs, skipped = playlist_songs(data['entries'])
+        for url in urls:
+            try:
+                data = await playlist_info(url)
+            except Exception as e:
+                log.info(f"Could not read a playlist: {e}")
+                failed = True
+                continue
+            songs, skipped = playlist_songs(data['entries'], PLAYLIST_MAX_SONGS)
+            # Some that a search finds hold one long mix, or nothing that can be played
+            if len(songs) >= (PLAYLIST_FOUND_MIN if named else 1):
+                break
+            songs = []
         if not songs:
-            await interaction.edit_original_response(
-                content=err(f"No playable songs in that playlist (the limit is {MAX_SONG_SECONDS // 60} minutes per song)."))
+            if named:
+                message = f"Couldn't find a playlist for: **{shorten(search, 200)}**"
+            elif failed:
+                message = "Couldn't read that playlist. It has to be public or unlisted, not private."
+            else:
+                message = f"No playable songs in that playlist (the limit is {MAX_SONG_SECONDS // 60} minutes per song)."
+            await interaction.edit_original_response(content=err(message))
             return
 
         await self.queue_songs(interaction, songs, kind='playlist', title="Playlist added",
@@ -1074,7 +1103,7 @@ class Music(commands.Cog):
         added = f"{len(songs)} of {total}" if total and total > len(songs) else str(len(songs))
         embed = card(kind, title, description, None if songs[0]['by_voice'] else queued_by(songs[0]),
                      meta(f"{added} song{'' if added == '1' else 's'} added"),
-                     meta(len(songs) == PLAYLIST_MAX_SONGS and f"Up to {PLAYLIST_MAX_SONGS} songs at a time",
+                     meta(kind == 'playlist' and len(songs) == PLAYLIST_MAX_SONGS and f"Up to {PLAYLIST_MAX_SONGS} songs at a time",
                           skipped and f"Skipped {skipped} unavailable or over {MAX_SONG_SECONDS // 60} minutes"))
         await announce(interaction, embed, f"queue up a {kind}")
 
@@ -1200,10 +1229,20 @@ class Music(commands.Cog):
         if await self.join(interaction):
             await self.queue_radio(interaction, song)
 
+    @app_commands.command(name="playlist", description="Plays a playlist, by its name or link")
+    @app_commands.describe(name="What to search for on YouTube, or a link to a YouTube playlist")
+    async def playlist(self, interaction: discord.Interaction, name: str):
+        """Queue a playlist's songs."""
+        if not interaction.user.voice:
+            return await interaction.response.send_message(err('You need to be in a voice channel to play music!'), ephemeral=True)
+        if await self.join(interaction):
+            await self.queue_playlist(interaction, name)
+
     @app_commands.command(name="skip", description="Skips the song, or several at once")
-    @app_commands.describe(count="How many songs to skip, counting the one that's playing")
-    async def skip(self, interaction: discord.Interaction, count: app_commands.Range[int, 1] = 1):
+    @app_commands.describe(count="A number counting the song that's playing, \"playlist\" (or radio) for the rest of it, or \"all\"")
+    async def skip(self, interaction: discord.Interaction, count: str = '1'):
         """Skip the song, and the ones after it if asked."""
+        what = skip_count(count)
         vc = interaction.guild.voice_client
         if not vc or not vc.is_connected():
             return await interaction.response.send_message(err('I\'m not currently playing anything!'), ephemeral=True)
@@ -1213,10 +1252,20 @@ class Music(commands.Cog):
         player = self.get_player(interaction)
         current = player.current
         skipped = [(current.title, current.webpage_url)] if current else []
+        songs = list(player.queue._queue)
+        if what == 'playlist':
+            group = current.data.get('group') if current else None
+            if not group:
+                return await interaction.response.send_message(
+                    err("This song isn't from a playlist or radio. `/skip all` skips everything."), ephemeral=True)
+            dropped = [song for song in songs if song.get('group') == group]
+        else:
+            dropped = songs if what == 'all' else songs[:what - len(skipped)]
         # Before the song stops, or the player would already take the next one
-        while len(skipped) < count and not player.queue.empty():
-            song = player.queue.get_nowait()
-            skipped.append((song.get('title') or 'Unknown Title', song.get('webpage_url')))
+        gone = {id(song) for song in dropped}
+        player.queue._queue.clear()
+        player.queue._queue.extend(song for song in songs if id(song) not in gone)
+        skipped += [(song.get('title') or 'Unknown Title', song.get('webpage_url')) for song in dropped]
         queue_size = player.queue.qsize()
 
         vc.stop()
@@ -1230,6 +1279,13 @@ class Music(commands.Cog):
                           f"{queue_size} left in the queue" if queue_size else "The queue is empty now"),
                      thumbnail=current.thumbnail if current else None)
         await interaction.response.send_message(embed=embed)
+
+    @skip.autocomplete('count')
+    async def skip_choices(self, interaction: discord.Interaction, current: str):
+        choices = [('Just this song', '1'), ('The rest of this playlist or radio', 'playlist'), ('Everything in the queue', 'all')]
+        if current.strip().isdecimal():
+            choices = [(f"{current.strip()} songs", current.strip())]
+        return [app_commands.Choice(name=name, value=value) for name, value in choices if current.lower() in (name + value).lower()]
 
     def remove_item(self, player, item):
         """Take an item's songs out of the queue. True if it's a group whose song is

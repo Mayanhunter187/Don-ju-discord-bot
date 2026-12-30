@@ -25,6 +25,9 @@ COUNTS = {word: n for n, words in enumerate((
 RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
     ('stats', r"(?:(?:show|open)\W+(?:me\W+)?(?:the\W+)?)?(?:stats|statistics)"),
     ('unlisten', r"(?:stop|quit) listening.*"),
+    ('skip', r"skip\W+(?:to the end of\W+)?(?:(?:the|this|that|whole|entire|rest of)\W+)*(playlist|radio)(?:\W+please)?"),
+    ('skip', r"skip\W+(all|everything)(?:\W+(?:of|the|them|it|these|those|songs?|tracks?|music|queue|in|please))*|"
+             r"skip\W+(?:the\W+)?(?:(?:whole|entire|rest of the)\W+)?(?:queue|cue)"),
     ('skip', r"skip\W+(?:(?:the|next|ahead|a|another)\W+)*(\d+|" + '|'.join(COUNTS) + r")"
              r"(?:\W+(?:of|more|songs?|tracks?|times|please))*"),
     ('skip', r"(?:skip|next)" + FILLER),
@@ -34,6 +37,10 @@ RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
     ('queue', r"(?:(?:show|open|what's|what is|whats)\W+(?:me\W+)?(?:in\W+|on\W+)?(?:the\W+)?)?(?:queue|cue|q)|"
               r"(?:what's|what is|whats) (?:up )?next"),
     ('remove', r"(?:remove|delete)\W+(.+)"),
+    ('playlist', r"(?:(?:play|start|put on|queue up|queue|add)\W+)?(?:(?:me|us)\W+)?(?:(?:a|the|my)\W+)?playlist\W+"
+                 r"(?:(?:called|named|of|for|with|by)\W+)?(.+)|"
+                 r"(?:play|start|put on|queue up|queue|add)\W+(?:(?:me|us)\W+)?(?:(?:a|an|the|my|some)\W+)?"
+                 r"(?!(?:a|an|the|my|some|this|that)\W+playlist)(.+?)\W+playlist(?:\W+please)?"),
     # No argument: like the song that's playing
     ('radio', r"(?:(?:play|start|put on|turn on|make|create)\W+)?(?:(?:me|us)\W+)?(?:(?:a|the)\W+)?radio(?:\W+(?:of|for|from|with|like))?" + THIS + "?|"
               + SIMILAR + THIS),
@@ -72,6 +79,8 @@ def parse_command(text):
     for name, rule in RULES:
         if found := rule.fullmatch(said):
             argument = next((group for group in found.groups() if group), '')
+            if name == 'skip' and re.search(r'queue|cue', said, re.IGNORECASE):
+                argument = 'all'
             # "play some reggae" is a radio too
             if name in ('play', 'radio') and (genre := find_genre(argument)):
                 return 'radio', genre
@@ -82,8 +91,12 @@ def words(text):
     return re.findall(r"\w+", text.lower())
 
 def skip_count(said):
-    """How many songs "skip" means; 1 if they didn't say."""
-    said = said.lower()
+    """What to skip: a number of songs (1 if they didn't say), 'all', or 'playlist' for the rest of a playlist or radio."""
+    said = said.strip().lower()
+    if said in ('playlist', 'radio'):
+        return 'playlist'
+    if said in ('all', 'everything'):
+        return 'all'
     return max(int(said) if said.isdecimal() else COUNTS.get(said, 1), 1)
 
 def pick_item(titles, said):

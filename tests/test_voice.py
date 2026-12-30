@@ -24,6 +24,18 @@ PCM = b'\x01\x00' * 2 * hearing.FRAME_SAMPLES
     ("Don'Ju skip this one", ('skip', '')),
     ("Hey Don'Ju, stop!", ('stop', '')),
     ("Don'Ju stop the music.", ('stop', '')),
+    ("Don'Ju, skip all", ('skip', 'all')),
+    ("Don'Ju, skip everything.", ('skip', 'everything')),
+    ("Don'Ju, skip all the songs", ('skip', 'all')),
+    ("Don'Ju, skip the whole queue", ('skip', 'all')),
+    ("Don'Ju, skip the playlist", ('skip', 'playlist')),
+    ("Don'Ju, skip the rest of the radio", ('skip', 'radio')),
+    ("Don'Ju, skip this playlist please", ('skip', 'playlist')),
+    ("Don'Ju, play the playlist road trip", ('playlist', 'road trip')),
+    ("Don'Ju, play a reggae playlist", ('playlist', 'reggae')),
+    ("Don'Ju, playlist chill vibes", ('playlist', 'chill vibes')),
+    ("Don'Ju, play my road trip playlist please", ('playlist', 'road trip')),
+    ("Don'Ju, remove the playlist", ('remove', 'the playlist')),
     ("Don'Ju, skip 3.", ('skip', '3')),
     ("Don'Ju, skip three songs.", ('skip', 'three')),
     ("Don'Ju, skip the next two songs.", ('skip', 'two')),
@@ -298,9 +310,19 @@ async def test_skip_several(room):
     assert 'Skipped 3 songs' in said and 'queue is empty' in said
     assert room.queue() == []
 
-@pytest.mark.parametrize('said, count', [('', 1), ('3', 3), ('Two', 2), ('to', 2), ('couple', 2), ('twenty', 20), ('0', 1)])
+@pytest.mark.parametrize('said, count', [('all', 'all'), ('Everything', 'all'), ('radio', 'playlist'), ('', 1), ('3', 3), ('Two', 2), ('to', 2), ('couple', 2), ('twenty', 20), ('0', 1)])
 def test_skip_count(said, count):
     assert skip_count(said) == count
+
+async def test_skip_a_playlist_or_everything(room):
+    # The song playing isn't from one
+    assert "isn't from a playlist" in await say(room, "Don'Ju, skip the playlist")
+    assert room.queue() == ['a', 'b', 'c', 'd'] and not room.guild.voice_client.stopped
+    room.music.players[9].current.data['group'] = 'g'
+    assert 'Skipped 3 songs' in await say(room, "Don'Ju, skip the playlist")
+    assert room.queue() == ['a', 'd'] and room.guild.voice_client.stopped == 1
+    assert 'queue is empty' in await say(room, "Don'Ju, skip all")
+    assert room.queue() == [] and room.guild.voice_client.stopped == 2
 
 async def test_playing_and_queue(room):
     assert 'Now playing' in await say(room, "Don'Ju, what's playing?")

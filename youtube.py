@@ -39,7 +39,7 @@ COOKIES_FILE = os.getenv('COOKIES_FILE_PATH', '/app/cookies.txt')
 
 # How much of a playlist is read. More than PLAYLIST_MAX_SONGS in cogs/music.py,
 # to make up for the songs that can't be played.
-PLAYLIST_READ_ENTRIES = 50
+PLAYLIST_READ_ENTRIES = 150
 
 
 @contextlib.contextmanager

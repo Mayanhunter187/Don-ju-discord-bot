@@ -37,7 +37,8 @@ class Help(commands.Cog):
                 ("play", "Play a song from YouTube (song or playlist URL, search, or `random` for a cached song)"),
                 ("radio", "Play a song and similar ones after it (URL or search)"),
                 ("playing", "Show the current song and its progress"),
-                ("skip", "Skip to the next song, or several at once"),
+                ("playlist", "Play a playlist by its name or link"),
+                ("skip", "Skip a song, several, the playlist or all"),
                 ("stop", "Stop playback and clear the queue")
             ]
             playback_text = "\n".join([f"`/{cmd}` - {desc}" for cmd, desc in playback_cmds])

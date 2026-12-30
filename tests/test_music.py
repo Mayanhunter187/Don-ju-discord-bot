@@ -63,7 +63,7 @@ def test_trim_song_keeps_only_resume_fields():
 
 def test_music_cog_commands():
     names = {command.name for command in music.Music.__cog_app_commands__}
-    assert names == {'play', 'radio', 'remove', 'skip', 'stop', 'queue', 'cache', 'stats', 'playing'}
+    assert names == {'play', 'playlist', 'radio', 'remove', 'skip', 'stop', 'queue', 'cache', 'stats', 'playing'}
 
 
 def test_search_results_keep_youtube_order_with_cached_first():
@@ -125,8 +125,9 @@ def test_playlist_songs_skips_what_cannot_be_played():
 
 def test_playlist_songs_stops_at_the_limit():
     songs, skipped = music.playlist_songs([entry(str(i)) for i in range(40)])
-    assert len(songs) == music.PLAYLIST_MAX_SONGS
+    assert len(songs) == music.RADIO_MAX_SONGS
     assert skipped == 0
+    assert len(music.playlist_songs([entry(str(i)) for i in range(140)], music.PLAYLIST_MAX_SONGS)[0]) == 100
 
 
 def test_playlists_are_read_without_the_cookies(monkeypatch, tmp_path):
@@ -252,7 +253,7 @@ async def test_queue_playlist_says_when_it_cannot_be_read(monkeypatch):
     monkeypatch.setattr(music, 'playlist_info', playlist_info)
     music_cog = full_cog()
     interaction = FakeInteraction()
-    await music_cog.queue_playlist(interaction, 'url')
+    await music_cog.queue_playlist(interaction, 'https://www.youtube.com/playlist?list=PL123')
     assert music_cog.players[1].queue.empty()
     assert "Couldn't read that playlist" in interaction.status
 
@@ -549,9 +550,39 @@ async def test_a_genre_radio_prefers_what_the_mixes_share(monkeypatch):
     interaction = FakeInteraction()
     await music_cog.queue_radio(interaction, 'some reggae music')
     queued = [song['id'] for song in music_cog.players[1].queue._queue]
-    assert len(queued) == music.PLAYLIST_MAX_SONGS == len(set(queued))
+    assert len(queued) == music.RADIO_MAX_SONGS == len(set(queued))
     assert {f's{i}' for i in range(20)} <= set(queued) and sum(song.startswith('same') for song in queued) == 2
     assert 'Reggae radio added' in interaction.sent[0].description
+
+
+async def test_a_playlist_by_name_takes_the_first_with_songs(monkeypatch):
+    read = []
+
+    async def playlist_info(url):
+        read.append(url)
+        if 'results?' in url:
+            assert 'search_query=road+trip' in url
+            return {'entries': [{'url': 'https://www.youtube.com/watch?v=x'}] + [
+                {'url': f'https://www.youtube.com/playlist?list={i}'} for i in ('private', 'onemix', 'good', 'more')]}
+        name = url.split('=')[1]
+        if name == 'private':
+            raise RuntimeError('private')
+        entries = [entry('mix', 5000)] if name == 'onemix' else [entry(f's{i}') for i in range(120)]
+        return {'title': 'Road Trip', 'webpage_url': url, 'playlist_count': 120, 'entries': entries}
+
+    monkeypatch.setattr(music, 'playlist_info', playlist_info)
+    music_cog = full_cog()
+    interaction = FakeInteraction()
+    await music_cog.queue_playlist(interaction, 'road trip')
+    assert music_cog.players[1].queue.qsize() == 100 and read[-1].endswith('=good')
+    assert '100 of 120 songs added' in interaction.sent[0].description
+
+    async def nothing(url):
+        return {'entries': []}
+
+    monkeypatch.setattr(music, 'playlist_info', nothing)
+    await music_cog.queue_playlist(interaction, 'asdf')
+    assert "Couldn't find a playlist" in interaction.status
 
 
 class FakeStore:

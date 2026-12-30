@@ -18,7 +18,7 @@ from discord.ext import commands
 import metrics
 from cogs.music import item_key, item_title, queue_items, shorten
 from hearing import Listener
-from phrases import after_name, parse_command, pick_item, skip_count
+from phrases import after_name, parse_command, pick_item
 from speech import Speech
 from style import card, err, icon
 
@@ -36,9 +36,10 @@ NO_MENTIONS = discord.AllowedMentions.none()
 GUIDE = (
     "Start with **\"Don'Ju\"**, then:\n"
     "• **play** and a song name, or **play something random**\n"
+    "• **play the playlist** and a name\n"
     "• **radio** and a genre, an artist or a song name, or **play some reggae**\n"
     "• **radio** or **more like this** for songs like the one playing\n"
-    "• **skip** or **next**, or **skip 3** for several songs\n"
+    "• **skip** or **next**, or **skip 3**, **skip the playlist** or **skip all**\n"
     "• **stop** (clears the queue, like /stop)\n"
     "• **what's playing**, **show the queue**, **stats**\n"
     "• **remove** and a song name, its number, **the radio** or **the playlist**\n"
@@ -329,15 +330,17 @@ class Voice(commands.Cog):
         music = self.music
         try:
             if name == 'skip':
-                await music.skip.callback(music, interaction, skip_count(argument))
+                await music.skip.callback(music, interaction, argument)
             elif name in ('stop', 'playing', 'queue', 'stats'):
                 slash = {'stop': music.stop, 'playing': music.now_playing,
                          'queue': music.queue_info, 'stats': music.stats_info}
                 await slash[name].callback(music, interaction)
-            elif name in ('play', 'random', 'radio'):
+            elif name in ('play', 'random', 'radio', 'playlist'):
                 async with self.adding.setdefault(interaction.guild.id, asyncio.Lock()):
                     if name == 'play':
                         await music.play_first(interaction, argument)
+                    elif name == 'playlist':
+                        await music.playlist.callback(music, interaction, argument)
                     elif name == 'random':
                         await music.play.callback(music, interaction, 'random')
                     elif argument:
