@@ -10,4 +10,4 @@ resources:
   - prometheusrule.yaml
 images:
   - name: ghcr.io/mayanhunter187/don-ju-discord-bot
-    newTag: 20261230-604b8f9
+    newTag: 20261230-1a26283
