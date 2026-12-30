@@ -21,6 +21,8 @@ LOOK = {
     'play': ('▶️', VIOLET), 'music': ('🎵', VIOLET), 'resume': ('🔄', VIOLET), 'mic': ('🎙️', VIOLET),
     'added': ('➕', TEAL), 'done': ('✅', TEAL), 'radio': ('📻', TEAL), 'playlist': ('📃', TEAL),
     'queue': ('📜', BLUE), 'search': ('🔍', BLUE), 'cache': ('💾', BLUE), 'help': ('❔', BLUE),
+    'pause': ('⏸️', GREY), 'back': ('⏮️', AMBER), 'shuffle': ('🔀', BLUE), 'repeat': ('🔁', BLUE),
+    'louder': ('🔊', BLUE), 'quieter': ('🔉', BLUE), 'undo': ('↩️', TEAL),
     'skip': ('⏭️', AMBER), 'remove': ('🗑️', AMBER), 'stop': ('⏹️', RED), 'error': ('❌', RED), 'mic_off': ('🔇', GREY),
     # Animated, for while people wait
     'searching': ('🔍', BLUE), 'tuning': ('📻', TEAL), 'loading': ('🎶', VIOLET),

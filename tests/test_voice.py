@@ -6,10 +6,11 @@ import pytest
 from nacl.secret import Aead
 
 import hearing
+import playercard
 import style
 from cogs import music, voice
 from hearing import Listener
-from phrases import parse_command, pick_item, skip_count
+from phrases import new_volume, parse_command, pick_item, seek_target, skip_count
 from speech import HINT, is_speech
 
 KEY = bytes(range(32))
@@ -45,7 +46,7 @@ PCM = b'\x01\x00' * 2 * hearing.FRAME_SAMPLES
     ("Don'Ju, skip one.", ('skip', 'one')),
     ("Don'Ju, skip this one.", ('skip', '')),
     ("Don'Ju, skip the next one.", ('skip', 'one')),
-    ("Don'Ju skip to the good part", ('unknown', 'skip to the good part')),
+    ("Don'Ju skip to the good part", ('jump', 'the good part')),
     ("Don Ju play Mona June", ('play', 'Mona June')),
     ("Don'Ju, play Radio Ga Ga", ('play', 'Radio Ga Ga')),
     ("Don'Ju, put on Oxygen by Dirty Heads.", ('play', 'Oxygen by Dirty Heads')),
@@ -106,11 +107,64 @@ PCM = b'\x01\x00' * 2 * hearing.FRAME_SAMPLES
     ("Don'Ju remove number two", ('remove', 'number two')),
     ("Don'Ju, stop listening", ('unlisten', '')),
     ("Don'Ju help", ('help', '')),
+    ("Don'Ju, pause.", ('pause', '')),
+    ("Don'Ju, pause the music please.", ('pause', '')),
+    ("Don'Ju, resume.", ('resume', '')),
+    ("Don'Ju, keep playing.", ('resume', '')),
+    ("Don'Ju, continue.", ('resume', '')),
+    ("Don'Ju, play it again.", ('replay', '')),
+    ("Don'Ju, start over.", ('replay', '')),
+    ("Don'Ju, play this song from the beginning.", ('replay', '')),
+    ("Don'Ju, go back.", ('back', '')),
+    ("Don'Ju, previous song.", ('back', '')),
+    ("Don'Ju, play the last song.", ('back', '')),
+    ("Don'Ju, back.", ('back', '')),
+    ("Don'Ju, shuffle.", ('shuffle', '')),
+    ("Don'Ju, shuffle the queue.", ('shuffle', '')),
+    ("Don'Ju, mix it up.", ('shuffle', '')),
+    ("Don'Ju, clear the queue.", ('clear', '')),
+    ("Don'Ju, undo.", ('undo', '')),
+    ("Don'Ju, undo that.", ('undo', '')),
+    ("Don'Ju, bring it back.", ('undo', '')),
+    ("Don'Ju, put them back please.", ('undo', '')),
+    ("Don'Ju, repeat.", ('repeat', 'song')),
+    ("Don'Ju, repeat this song.", ('repeat', 'song')),
+    ("Don'Ju, loop the queue.", ('repeat', 'queue')),
+    ("Don'Ju, repeat the playlist.", ('repeat', 'queue')),
+    ("Don'Ju, stop repeating.", ('repeat', 'off')),
+    ("Don'Ju, turn off repeat.", ('repeat', 'off')),
+    ("Don'Ju, volume 80.", ('volume', '80')),
+    ("Don'Ju, set the volume to 50%.", ('volume', '50')),
+    ("Don'Ju, volume up.", ('volume', 'up')),
+    ("Don'Ju, turn it down.", ('volume', 'down')),
+    ("Don'Ju, turn the volume up to eighty.", ('volume', 'eighty')),
+    ("Don'Ju, turn down the music.", ('volume', 'down')),
+    ("Don'Ju, louder.", ('volume', 'louder')),
+    ("Don'Ju, make it quieter please.", ('volume', 'quieter')),
+    ("Don'Ju, mute.", ('volume', 'mute')),
+    ("Don'Ju, skip 30 seconds.", ('seek', 'skip 30 seconds')),
+    ("Don'Ju, go to 1:30.", ('seek', 'go to 1:30')),
+    ("Don'Ju, forward thirty seconds.", ('seek', 'forward thirty seconds')),
+    ("Don'Ju, go back ten seconds.", ('seek', 'go back ten seconds')),
+    ("Don'Ju, jump to number three.", ('jump', 'number three')),
+    ("Don'Ju, skip to Mona June.", ('jump', 'Mona June')),
+    ("Don'Ju, play Mona June from the queue.", ('jump', 'Mona June')),
+    ("Don'Ju, play Mona June next.", ('playnext', 'Mona June')),
+    ("Don'Ju, stop listening to me.", ('unlisten', 'me')),
+    ("Don'Ju, stop listening please.", ('unlisten', '')),
+    ("Don'Ju, leave the channel.", ('leave', '')),
+    ("Don'Ju, disconnect.", ('leave', '')),
+    ("Don'Ju, play Leave the Door Open.", ('play', 'Leave the Door Open')),
+    ("Don'Ju, play Back in Black.", ('play', 'Back in Black')),
+    ("Don'Ju, play Pause by Pitbull.", ('play', 'Pause by Pitbull')),
+    ("Don'Ju, play Ten Minutes.", ('play', 'Ten Minutes')),
+    ("Don'Ju, play Shuffle by Bombay Bicycle Club.", ('play', 'Shuffle by Bombay Bicycle Club')),
+    ("Don'Ju, play Again by Lenny Kravitz.", ('play', 'Again by Lenny Kravitz')),
     # Addressed, but not a command: above all, these must not clear the queue
     ("Don'Ju stop being weird", ('unknown', 'stop being weird')),
     ("Don'Ju is broken again", ('unknown', 'is broken again')),
     ("Don'Ju skipped it", ('unknown', 'skipped it')),
-    ("Don'Ju play", ('unknown', 'play')),
+    ("Don'Ju play", ('resume', '')),
     ("Don'Ju.", ('unknown', '')),
     ("Don't you skip this song", None),
     ("Don't stop now", None),
@@ -130,6 +184,20 @@ TITLES = ["Dirty Heads - Oxygen (Official Video)", "📻 Mona June - Slightly St
 ])
 def test_pick_item(said, expected):
     assert pick_item(TITLES, said) == expected
+
+@pytest.mark.parametrize('said, expected', [
+    ('1:30', 90), ('90', 90), ('+30', 130), ('-30', 70), ('go to 1:30', 90), ('skip 30 seconds', 130), ('forward thirty seconds', 130),
+    ('go back ten seconds', 90), ('rewind 5 minutes', 0), ('go to one minute and twenty seconds', 80), ('skip to 40 seconds', 40),
+    ('ahead a minute', 160), ('the chorus', None),
+])
+def test_seek_target(said, expected):
+    assert seek_target(said, 100) == expected
+
+@pytest.mark.parametrize('said, now, expected', [
+    ('80', 100, 80), ('eighty', 100, 80), (30, 100, 30), ('up', 100, 125), ('louder', 190, 200), ('quieter', 10, 0), ('half', 100, 50), ('mute', 100, 0), ('500', 100, 200),
+])
+def test_new_volume(said, now, expected):
+    assert new_volume(said, now) == expected
 
 def test_pick_item_from_an_empty_queue():
     assert pick_item([], "number one") is None
@@ -232,23 +300,32 @@ def test_finds_the_person_again_on_a_new_stream(listener, clock):
 class Message:
     def __init__(self, log, content=None, embed=None, delete_after=None):
         self.log = log
+        self.channel = log
+        self.id = id(self)
         self.embed = embed
         self.text = content or embed.description
         self.delete_after = delete_after
         self.deleted = False
 
-    async def edit(self, *, content=None, embed=None):
+    async def edit(self, *, content=None, embed=None, view=None, delete_after=None):
         self.embed = embed
+        self.delete_after = delete_after or self.delete_after
         self.text = content or embed.description
 
     async def delete(self, *, delay=None):
         self.deleted = True
 
 class Channel:
+    id = 6
+
     def __init__(self):
         self.messages = []
 
-    async def send(self, content=None, *, embed=None, delete_after=None, allowed_mentions=None):
+    @property
+    def last_message_id(self):
+        return self.messages[-1].id if self.messages else None
+
+    async def send(self, content=None, *, embed=None, view=None, delete_after=None, allowed_mentions=None):
         self.messages.append(Message(self, content, embed, delete_after))
         return self.messages[-1]
 
@@ -261,33 +338,49 @@ class VoiceClient:
     def is_playing(self): return True
     def is_paused(self): return False
     def stop(self): self.stopped += 1
+    def pause(self): pass
+    def resume(self): pass
+    async def disconnect(self, *, force): self.guild.voice_client = None
 
 def song(video_id, **extra):
     return {'id': video_id, 'title': f'Song {video_id}', 'webpage_url': f'https://www.youtube.com/watch?v={video_id}', **extra}
 
 @pytest.fixture
-def room():
+async def room(monkeypatch):
     """The real music cog, playing, with three items queued, and someone in the channel."""
     cog = object.__new__(music.Music)
-    queue = asyncio.Queue()
-    for item in (song('a'), song('b', group='g', group_name='📻 Bee'), song('c', group='g', group_name='📻 Bee'), song('d')):
-        queue.put_nowait(item)
-    current = SimpleNamespace(title='Now', webpage_url='u', thumbnail=None, duration=60, requested_by='me',
-                              is_cached=True, data=song('now'))
-    cog.players = {9: SimpleNamespace(current=current, queue=queue, playback_start_time=None)}
-    cog.voice_rooms = {}
+    cog.players, cog.voice_rooms, cog.voice_prefs, cog.left_queues = {}, {}, {}, {}
     cog.stats = SimpleNamespace(plays=lambda song_id: 2)
     cog.save_state = lambda: None
     cog.prefetch_next = lambda player: None
-    bot = SimpleNamespace(get_cog=lambda name: cog)
+
+    async def default_status():
+        pass
+
+    cog.set_default_status = default_status
+    bot = SimpleNamespace(get_cog=lambda name: {'Music': cog, 'Voice': spoken}[name],
+                          loop=SimpleNamespace(create_task=asyncio.ensure_future), voice_clients=[])
     cog.bot = bot
-    spot = SimpleNamespace(name='General', members=[])
-    guild = SimpleNamespace(id=9, voice_client=VoiceClient(spot))
+    spoken = voice.Voice(bot)
+    spot = SimpleNamespace(id=5, name='General', members=[])
+    guild = SimpleNamespace(id=9, name='Home', voice_client=VoiceClient(spot))
+    guild.voice_client.guild = guild
     user = SimpleNamespace(id=ME, name='me', display_name='Me', mention='<@1>', bot=False, guild=guild, voice=SimpleNamespace(channel=spot))
     spot.members += [user, SimpleNamespace(id=99, bot=True)]
     channel = Channel()
-    return SimpleNamespace(voice=voice.Voice(bot), music=cog, bot=bot, guild=guild, user=user, channel=channel,
-                           queue=lambda: [s['id'] for s in queue._queue])
+
+    async def no_loop(self):
+        pass
+
+    monkeypatch.setattr(music.MusicPlayer, 'player_loop', no_loop)
+    player = cog.players[9] = music.MusicPlayer(bot, guild, channel)
+    for item in (song('a'), song('b', group='g', group_name='📻 Bee'), song('c', group='g', group_name='📻 Bee'), song('d')):
+        player.queue.put_nowait(item)
+    player.current = SimpleNamespace(title='Now', webpage_url='u', thumbnail=None, duration=60, requested_by='me',
+                                     is_cached=True, volume=.5, data=song('now'))
+    player.playback_start_time = music.time.time() - 20
+    return SimpleNamespace(voice=spoken, music=cog, bot=bot, guild=guild, user=user, channel=channel, player=player,
+                           queue=lambda: [s['id'] for s in player.queue._queue])
 
 async def say(room, text):
     await room.voice.run(parse_command(text), voice.VoiceInteraction(room.bot, room.guild, room.channel, room.user))
@@ -326,6 +419,7 @@ async def test_skip_a_playlist_or_everything(room):
 
 async def test_playing_and_queue(room):
     assert 'Now playing' in await say(room, "Don'Ju, what's playing?")
+    assert room.player.card.text.startswith('### ▶️ Now playing') and '`0:20 / 1:00`' in room.player.card.text
     text = await say(room, "Don'Ju, show the queue")
     assert 'Bee (2 songs)' in text and '5 songs' in text
 
@@ -367,7 +461,7 @@ async def test_one_card_has_what_was_said_and_the_song(room, monkeypatch, queued
     monkeypatch.setattr(music, 'extract_info', extract_info)
     room.music.cached_info = cached_info
     if not queued:
-        room.guild.voice_client.is_playing = lambda: False
+        room.player.current = None
         while not room.music.players[9].queue.empty():
             room.music.players[9].queue.get_nowait()
     interaction = voice.VoiceInteraction(room.bot, room.guild, room.channel, room.user, 'play Mona June')
@@ -423,7 +517,7 @@ async def test_radio_from_the_current_song(room):
 
     room.music.queue_radio = queue_radio
     player = room.music.players[room.guild.id]
-    player.current = SimpleNamespace(webpage_url='https://www.youtube.com/watch?v=now', title='Now')
+    player.current.webpage_url = 'https://www.youtube.com/watch?v=now'
     await say(room, "Don'Ju, more like this")
     assert calls == [('https://www.youtube.com/watch?v=now', False)]
     player.current = None
@@ -473,54 +567,274 @@ def other(room):
     return SimpleNamespace(id=OTHER, name='other', display_name='Other', mention='<@2>', bot=False, guild=room.guild,
                            voice=SimpleNamespace(channel=room.user.voice.channel))
 
+async def test_each_command_has_one_card(room):
+    for said, shown in (("skip", 'Skipped'), ("pause", 'Paused'), ("resume", 'Playing again'), ("volume 80", 'Volume 80%'),
+                        ("shuffle", 'Shuffled'), ("repeat", 'Repeating this song'), ("stop", 'Stopped'), ("undo", 'Brought back')):
+        room.channel.messages.clear()
+        room.player.card = None
+        interaction = voice.VoiceInteraction(room.bot, room.guild, room.channel, room.user, said)
+        await room.voice.respond(parse_command(f"Don'Ju, {said}"), interaction)
+        [card] = room.channel.messages
+        assert f"> Don'Ju, {said}" in card.text and shown in card.text and ' by <@1>' not in card.text and not card.delete_after
+
+async def test_pause_keeps_the_position(room):
+    await say(room, "Don'Ju, pause")
+    room.player.paused_at -= 5
+    assert room.player.paused and room.player.position() == pytest.approx(15, abs=1)
+    assert '⏸️ Paused' in room.music.player_card(room.player)[0].description
+    assert 'paused already' in await say(room, "Don'Ju, pause")
+    await say(room, "Don'Ju, resume")
+    assert not room.player.paused and room.player.position() == pytest.approx(15, abs=1)
+    assert "isn't paused" in await say(room, "Don'Ju, resume")
+
+async def test_stop_can_be_undone(room):
+    await say(room, "Don'Ju, stop")
+    assert room.queue() == []
+    room.player.current = None
+    await say(room, "Don'Ju, undo")
+    assert room.queue() == ['now', 'a', 'b', 'c', 'd']
+    assert 'nothing to bring back' in await say(room, "Don'Ju, undo")
+
+async def test_moving_around(room):
+    await say(room, "Don'Ju, go back ten seconds")
+    assert room.player.seek_position == pytest.approx(10, abs=1) and room.queue()[0] == 'now' and not room.player.remember
+    room.player.queue.get_nowait()
+    assert 'only 1:00 long' in await say(room, "Don'Ju, go to 2:30")
+    assert room.queue()[0] == 'a'
+    await say(room, "Don'Ju, jump to the radio")
+    assert room.queue() == ['b', 'c', 'a', 'd']
+    assert 'no song to go back to' in await say(room, "Don'Ju, back")
+    room.player.history = [song('old')]
+    await say(room, "Don'Ju, back")
+    assert room.queue() == ['old', 'now', 'b', 'c', 'a', 'd']
+    await say(room, "Don'Ju, clear the queue")
+    assert room.queue() == []
+
+async def test_shuffle_keeps_a_radio_together(room):
+    await say(room, "Don'Ju, shuffle")
+    queue = room.queue()
+    assert sorted(queue) == ['a', 'b', 'c', 'd'] and abs(queue.index('b') - queue.index('c')) == 1
+
+async def test_nothing_said_makes_it_leave(room):
+    assert "don't leave" in await say(room, "Don'Ju, leave")
+    assert room.guild.voice_client and room.player.current and not room.guild.voice_client.stopped
+
+async def test_leaves_when_idle_or_alone(room, monkeypatch):
+    members = room.user.voice.channel.members
+    old = music.time.monotonic() - music.IDLE_SECONDS - 1
+
+    async def left():
+        room.player.active_at = old
+        await room.music.check_idle(room.player)
+        return room.guild.voice_client is None
+
+    assert not await left()  # playing to someone
+    vc = room.guild.voice_client
+    members.pop(0)
+    room.player.active_at = music.time.monotonic() - 60
+    await room.music.check_idle(room.player)
+    assert room.guild.voice_client  # nobody there, but not for long
+    assert await left() and not room.music.players  # playing to nobody
+    assert [s['id'] for s in room.music.left_queues[9]] == ['now', 'a', 'b', 'c', 'd']
+
+    members.insert(0, room.user)
+    room.guild.voice_client = vc
+    room.music.players[9] = room.player
+    room.player.current = SimpleNamespace(data=song('now'))
+    room.player.paused_at = 1
+    assert not await left()  # paused with a queue still counts as in use
+    room.player.current = room.player.paused_at = None
+    while not room.player.queue.empty():
+        room.player.queue.get_nowait()
+    assert await left()
+
+class Source(SimpleNamespace):
+    def cleanup(self): pass
+
+async def play_through(room, monkeypatch, ended):
+    """Run the real player loop; ended(player, song id) is called while each song plays and ends it."""
+    monkeypatch.undo()
+    played = []
+
+    async def fetch_song(info):
+        return 'cache'
+
+    async def presence(**kwargs):
+        pass
+
+    def create(data, **kwargs):
+        return Source(title=data['title'], webpage_url='u', thumbnail=None, duration=60, is_cached=True, origin='cache',
+                      data=data, seek=kwargs['seek_offset'], volume=None)
+
+    async def ready():
+        pass
+
+    room.music.fetch_song = fetch_song
+    room.music.stats.song_started = lambda song_id: None
+    room.bot.wait_until_ready = ready
+    room.bot.is_closed = lambda: False
+    room.bot.change_presence = presence
+    room.bot.loop.call_soon_threadsafe = lambda call: call()
+    monkeypatch.setattr(music.YTDLSource, 'create_from_data', create)
+    vc = room.guild.voice_client
+    done = asyncio.Event()
+
+    def play(source, after):
+        vc.stop = lambda: after(None)
+        played.append((source.data['id'], round(source.seek)))
+
+        async def later():
+            await asyncio.sleep(0.01)
+            if ended(room.player, len(played)):
+                done.set()
+            else:
+                after(None)
+
+        asyncio.ensure_future(later())
+
+    vc.play = play
+    room.player.current = None
+    task = asyncio.ensure_future(room.player.player_loop())
+    async with asyncio.timeout(5):
+        await done.wait()
+    task.cancel()
+    return played
+
+async def test_the_loop_repeats_goes_back_and_seeks(room, monkeypatch):
+    def ended(player, n):
+        if n == 1:
+            player.repeat = 'song'
+        if n == 2:
+            player.repeat = 'queue'
+        if n == 3:  # repeats 'a' last, plays b
+            player.repeat = 'off'
+            player.seek_position = 30
+            player.put_front([player.current.data])
+            player.cut, player.remember = True, False
+        return n == 5
+
+    played = await play_through(room, monkeypatch, ended)
+    assert played == [('a', 0), ('a', 0), ('b', 0), ('b', 30), ('c', 0)]
+    assert room.queue() == ['d', 'a'] and [s['id'] for s in room.player.history] == ['a', 'b']
+
+async def test_one_player_card(room):
+    await room.player.show_card(repost=True)
+    first = room.player.card
+    await room.player.show_card(repost=True)  # still the last message
+    assert room.player.card is first and len(room.channel.messages) == 1
+    await room.channel.send('chat')
+    await room.player.show_card()
+    assert room.player.card is first
+    await room.player.show_card(repost=True)
+    assert room.player.card is not first and first.deleted
+    room.player.say('⏭️ Skipped by <@1>')
+    text = room.music.player_card(room.player)[0].description
+    assert 'Skipped by <@1>' in text and 'Up next' in text and '📻 Bee (2 songs)' in text and 'Volume 100%' in text
+    room.player.current = None
+    embed, buttons = room.music.player_card(room.player)
+    assert 'Nothing is playing' in embed.description
+    assert {b.name for b in buttons.children if not b.disabled} == {'queue', 'listen'}
+
+async def test_buttons(room):
+    replies = []
+    room.bot.active = asyncio.Event()
+
+    def press(name):
+        response = SimpleNamespace(is_done=lambda: bool(replies))
+
+        async def reply(content=None, *, embed=None, ephemeral=False):
+            replies.append(content or embed.description)
+
+        async def defer():
+            pass
+
+        response.send_message, response.defer = reply, defer
+        replies.clear()
+        interaction = SimpleNamespace(client=room.bot, guild=room.guild, channel=room.channel, user=room.user, response=response)
+        return interaction, next(b for b in buttons.children if b.name == name)
+
+    buttons = playercard.PlayerButtons()
+    assert buttons.is_persistent()
+    interaction, _ = press('skip')
+    assert not await buttons.interaction_check(interaction)  # the other replica answers
+    room.bot.active.set()
+    assert await buttons.interaction_check(interaction)
+    for name in playercard.BUTTONS:
+        room.player.current = room.player.current or SimpleNamespace(data=song('now'), volume=1, title='Now', duration=60, thumbnail=None)
+        room.player.note = None
+        interaction, button = press(name)
+        await button.callback(interaction)
+        assert not any('went wrong' in reply for reply in replies), name
+        if name not in ('back', 'queue', 'shuffle'):
+            assert room.player.note and '<@1>' in room.player.note[0], name
+    assert not room.music.prefs(9).on
+    room.user.voice = None
+    assert not await buttons.interaction_check(press('skip')[0]) and 'Join my voice channel' in replies[0]
+
 async def test_session_acts_and_never_logs_speech(room, ears, caplog):
     caplog.set_level('DEBUG')
-    ears += ["Don't tell anyone", "Don'Ju skip", "", "Don'Ju what about secrets", "Don'Ju stop listening"]
-    room.voice.open_room(room.guild, room.channel, told={ME})
-    room.voice.open_room(room.guild, room.channel, told={ME})  # a second time changes nothing
+    room.music.prefs(9).told.add(ME)
+    ears += ["Don't tell anyone", "Don'Ju skip", "", "Don'Ju what about secrets", "Don'Ju stop listening to me"]
+    room.voice.open_room(room.guild, room.channel)
+    room.voice.open_room(room.guild, room.channel)  # a second time changes nothing
     await wait_for(lambda: FakeSpeech.stopped)
     assert room.guild.voice_client.stopped == 1
     assert (FakeSpeech.started, FakeSpeech.stopped) == (1, 1)
     assert "4 clips, 3 commands" in caplog.text
     # Everyone sees what was said to the bot, and nothing else
     heard = [message.text for message in room.channel.messages if 'Me used a voice command' in message.text]
-    assert [text.split('> ')[1].split('\n')[0] for text in heard] == ["Don'Ju, skip", "Don'Ju, what about secrets", "Don'Ju, stop listening"]
+    assert [text.split('> ')[1].split('\n')[0] for text in heard] == ["Don'Ju, skip", "Don'Ju, what about secrets", "Don'Ju, stop listening to me"]
     assert not any('tell anyone' in message.text for message in room.channel.messages)
     assert "tell anyone" not in caplog.text and "secrets" not in caplog.text
     # Still on for others, but never again for this person
-    assert room.voice.rooms[9].off == {ME}
+    assert room.music.prefs(9).off == {ME} and room.music.prefs(9).on
     await asyncio.sleep(0.1)
-    assert not room.voice.sessions
+    assert not room.voice.sessions and room.voice.rooms
     await room.voice.cog_unload()
+
+async def test_stop_listening_is_for_everyone(room, ears, monkeypatch):
+    monkeypatch.setattr(voice, 'WATCH_SECONDS', 0.05)
+    room.music.prefs(9).told |= {ME, OTHER}
+    room.user.voice.channel.members.append(other(room))
+    room.voice.open_room(room.guild, room.channel)
+    await wait_for(lambda: len(room.voice.sessions) == 2)
+    ears.append("Don'Ju stop listening")
+    await wait_for(lambda: not room.voice.sessions and not room.voice.rooms)
+    assert not room.music.prefs(9).on and 'I stopped listening' in room.channel.messages[0].text
+    # It stays off when the bot joins again
+    await room.voice.on_voice_joined(room.guild, room.channel, False)
+    assert not room.voice.rooms
 
 @pytest.fixture
 def listen(room, monkeypatch):
     monkeypatch.setattr(voice, 'WATCH_SECONDS', 0.05)
     room.replies = []
 
-    async def reply(text, *, ephemeral=False, **kwargs):
-        room.replies.append((text, ephemeral))
+    async def reply(text=None, *, embed=None, ephemeral=False, **kwargs):
+        room.replies.append((text or embed.description, ephemeral))
 
     async def join(interaction):
+        room.guild.voice_client = room.vc
+        await room.voice.on_voice_joined(room.guild, room.channel, False)
         return True
 
     async def delete():
         pass
 
+    room.vc, room.guild.voice_client = room.guild.voice_client, None
     room.music.join = join
     interaction = SimpleNamespace(user=room.user, guild=room.guild, channel=room.channel, delete_original_response=delete,
                                   response=SimpleNamespace(send_message=reply))
     return lambda who='everyone': room.voice.listen.callback(room.voice, interaction, who)
 
-async def test_listen_is_for_everyone_in_the_channel(room, ears, listen):
-    await listen()
-    assert 'everyone in General' in room.channel.messages[0].text and 'more like this' in room.channel.messages[0].text
+async def test_listens_to_everyone_as_soon_as_it_joins(room, ears, listen):
+    await room.music.join(None)
+    assert 'Listening in General' in room.channel.messages[0].text and 'no audio is saved' in room.channel.messages[0].text
     await wait_for(lambda: set(room.voice.sessions) == {(9, ME)})  # not the bot
     assert len(room.channel.messages) == 1
 
     # Someone who joins later is told first, once
-    late = other(room)
-    room.user.voice.channel.members.append(late)
+    room.user.voice.channel.members.append(other(room))
     await wait_for(lambda: set(room.voice.sessions) == {(9, ME), (9, OTHER)})
     assert [message.text for message in room.channel.messages if '<@2>' in message.text] and len(room.channel.messages) == 2
 
@@ -528,55 +842,85 @@ async def test_listen_is_for_everyone_in_the_channel(room, ears, listen):
     await listen('just me')
     await wait_for(lambda: set(room.voice.sessions) == {(9, OTHER)})
     await asyncio.sleep(0.15)
-    assert set(room.voice.sessions) == {(9, OTHER)} and "not listening to **Me**" in room.replies[-1][0]
+    assert set(room.voice.sessions) == {(9, OTHER)} and "not listening to Me" in room.replies[-1][0]
     await listen('just me')
     await wait_for(lambda: len(room.voice.sessions) == 2)
 
     await listen()
-    assert 'Voice control is off' in room.replies[-1][0] and not room.replies[-1][1]
+    assert 'I stopped listening' in room.replies[-1][0] and not room.replies[-1][1]
     await wait_for(lambda: not room.voice.sessions and not room.voice.rooms and FakeSpeech.stopped)
-    assert not room.music.voice_rooms
-    await listen('just me')
-    assert 'Voice control is off' in room.replies[-1][0]
+    await listen()
+    await wait_for(lambda: len(room.voice.sessions) == 2)
+    assert 'Voice control is on' in room.replies[-1][0]
+    await room.voice.cog_unload()
+
+async def test_listen_brings_the_bot_in_and_turns_it_on(room, ears, listen):
+    room.music.prefs(9).on = False
+    await listen()
+    await wait_for(lambda: room.voice.sessions)
+    assert room.music.prefs(9).on and room.guild.voice_client
+    await room.voice.cog_unload()
 
 async def test_listen_needs_you_in_the_channel(room, ears, listen):
     room.user.voice = None
     await listen()
     assert 'Join my voice channel' in room.replies[-1][0] and not room.voice.rooms
+    # But anyone can opt out from anywhere
+    await listen('just me')
+    assert room.music.prefs(9).off == {ME}
 
 async def test_nobody_is_heard_before_being_told(room, ears, monkeypatch):
+    monkeypatch.setattr(voice, 'WATCH_SECONDS', 0.02)
+    monkeypatch.setattr(voice, 'RETRY_SECONDS', 0.02)
+
     async def send(*args, **kwargs):
         raise RuntimeError('no permission')
 
-    room.channel.send = send
+    works, room.channel.send = room.channel.send, send
     room.voice.open_room(room.guild, room.channel)
-    await wait_for(lambda: not room.voice.rooms)
+    await asyncio.sleep(0.2)
     assert not room.voice.sessions and not FakeSpeech.started
+    room.channel.send = works
+    await wait_for(lambda: room.voice.sessions)
+    assert room.music.prefs(9).told == {ME}
+    await room.voice.cog_unload()
 
-async def test_a_crash_turns_it_off_with_one_message(room, ears, monkeypatch, listen):
+async def test_a_crash_says_so_once_and_it_tries_again(room, ears, monkeypatch):
+    monkeypatch.setattr(voice, 'WATCH_SECONDS', 0.02)
+    monkeypatch.setattr(voice, 'RETRY_SECONDS', 0.05)
+    works, tries = FakeSpeech.start, []
+
     async def start(self):
+        tries.append(1)
         raise RuntimeError('no model')
 
     monkeypatch.setattr(FakeSpeech, 'start', start)
+    room.music.prefs(9).told |= {ME, OTHER}
     room.user.voice.channel.members.append(other(room))
-    await listen()
-    await wait_for(lambda: not room.voice.rooms and not room.voice.sessions)
-    assert sum('stopped working' in message.text for message in room.channel.messages) == 1
+    room.voice.open_room(room.guild, room.channel)
+    await wait_for(lambda: len(tries) >= 5)
+    assert sum("isn't working" in message.text for message in room.channel.messages) == 1
+    monkeypatch.setattr(FakeSpeech, 'start', works)
+    await wait_for(lambda: FakeSpeech.started and len(room.voice.sessions) == 2)
+    await room.voice.cog_unload()
 
 async def test_session_ends_when_the_person_leaves(room, ears, monkeypatch):
     monkeypatch.setattr(voice, 'AWAY_SECONDS', 0.2)
-    room.voice.open_room(room.guild, room.channel, told={ME})
+    room.music.prefs(9).told.add(ME)
+    room.voice.open_room(room.guild, room.channel)
     await wait_for(lambda: FakeSpeech.started)
     room.user.voice.channel.members.clear()
     room.user.voice = None
     await wait_for(lambda: not room.voice.sessions)
     room.guild.voice_client = None  # and the bot too
     await wait_for(lambda: not room.voice.rooms)
+    assert room.music.prefs(9).on
 
 async def test_carries_on_when_the_bot_reconnects(room, ears, monkeypatch):
     monkeypatch.setattr(voice, 'AWAY_SECONDS', 0.2)
     monkeypatch.setattr(voice, 'WATCH_SECONDS', 0.05)
-    room.voice.open_room(room.guild, room.channel, told={ME})
+    room.music.prefs(9).told.add(ME)
+    room.voice.open_room(room.guild, room.channel)
     await wait_for(lambda: room.voice.sessions)
     first = room.voice.sessions[9, ME]
     room.guild.voice_client = VoiceClient(room.user.voice.channel)
@@ -584,27 +928,55 @@ async def test_carries_on_when_the_bot_reconnects(room, ears, monkeypatch):
     await room.voice.cog_unload()
     await wait_for(lambda: not room.voice.sessions and not room.voice.rooms)
 
-async def test_listening_carries_on_after_a_restart(room, ears):
+@pytest.mark.parametrize('saved, on, heard', [
+    ({'off': [OTHER], 'told': [ME, OTHER]}, True, [(9, ME)]),  # saved by the version before
+    ({'on': False, 'off': [], 'told': [ME]}, False, []),
+    (None, True, None),
+])
+async def test_everything_carries_on_after_an_update(room, ears, monkeypatch, saved, on, heard):
     room.user.voice.channel.members.append(other(room))
-    await room.voice.on_playback_restored(room.guild, room.channel, None)
-    assert not room.voice.rooms
-    await room.voice.on_playback_restored(room.guild, room.channel, {'off': [OTHER], 'told': [ME, OTHER]})
-    await wait_for(lambda: list(room.voice.sessions) == [(9, ME)])
-    assert not room.channel.messages
-    await room.voice.cog_unload()
-    await wait_for(lambda: not room.voice.sessions and not room.voice.rooms)
+    music_cog, guild = room.music, room.guild
+    music_cog.players.clear()
+    data = {'voice_channel': 5, 'text_channel': 6, 'queue': [song('x', _resume_position=12.5), song('y')], 'voice_control': saved,
+            'paused': True, 'volume': .4, 'repeat': 'queue', 'card': 77}
 
-async def test_saved_state_keeps_voice_control(room):
+    async def load():
+        return {'9': data, '10': {'voice_channel': None, 'text_channel': None, 'queue': [], 'voice_control': {'on': True, 'off': [3], 'told': []}}}
+
+    async def ready():
+        pass
+
+    joined = []
+    music_cog.store = SimpleNamespace(load=load)
+    room.bot.wait_until_ready, room.bot.warmed_up = ready, True
+    room.bot.get_guild = lambda guild_id: guild if guild_id == 9 else None
+    room.bot.dispatch = lambda *event: joined.append(event)
+    room.channel.get_partial_message = lambda message_id: SimpleNamespace(id=message_id)
+    guild.get_channel = {5: room.user.voice.channel, 6: room.channel}.get
+    await music_cog.load_state()
+    player = music_cog.players[9]
+    assert (player.seek_position, player.start_paused, player.volume, player.repeat, player.card.id) == (12.5, True, .4, 'queue', 77)
+    assert player.queue.qsize() == 2 and joined == [('voice_joined', guild, room.channel, True)]
+    assert music_cog.prefs(9).on is on and music_cog.prefs(10).off == {3}
+    if heard is not None:
+        await room.voice.on_voice_joined(*joined[0][1:])
+        await asyncio.sleep(0.05)
+        assert list(room.voice.sessions) == heard and not room.channel.messages
+        await room.voice.cog_unload()
+
+async def test_saved_state(room):
     saved = []
     del room.music.save_state
     room.music.frozen = False
     room.music.store = SimpleNamespace(save=saved.append)
-    room.music.players[9].guild = SimpleNamespace(voice_client=SimpleNamespace(channel=SimpleNamespace(id=5)))
-    room.music.players[9].channel = SimpleNamespace(id=6)
+    room.music.prefs(9).off.add(OTHER)
+    room.music.prefs(10).on = False
+    room.player.queue._queue.clear()
     room.music.save_state()
-    room.music.voice_rooms = {9: SimpleNamespace(off={OTHER}, told={ME, OTHER})}
-    room.music.save_state()
-    assert [state[9]['voice_control'] for state in saved] == [None, {'off': [OTHER], 'told': [ME, OTHER]}]
+    [state] = saved
+    assert state[9]['voice_control'] == {'on': True, 'off': [OTHER], 'told': []} and state[10]['voice_control']['on'] is False
+    assert (state[9]['voice_channel'], state[9]['text_channel'], len(state[9]['queue'])) == (5, 6, 1)
+    assert state[9]['queue'][0]['_resume_position'] == pytest.approx(20, abs=1)
 
 def test_only_loads_when_turned_on(monkeypatch):
     added = []

@@ -30,7 +30,12 @@ def cog(queued=(), playing=None):
     queue = asyncio.Queue()
     for video_id in queued:
         queue.put_nowait({'id': video_id})
-    music_cog.players = {1: types.SimpleNamespace(current=playing, queue=queue)}
+    player = types.SimpleNamespace(current=playing, queue=queue, loading=None, refresh=lambda: None, stops=[],
+                                   playback_start_time=None, paused_at=None, paused=False, volume=.5, repeat='off', card=None)
+    player.position = lambda: music.MusicPlayer.position(player)
+    player.put_front = lambda songs: music.MusicPlayer.put_front(player, songs)
+    player.end_song = lambda **kwargs: player.stops.append(1)
+    music_cog.players = {1: player}
     return music_cog
 
 
@@ -63,7 +68,8 @@ def test_trim_song_keeps_only_resume_fields():
 
 def test_music_cog_commands():
     names = {command.name for command in music.Music.__cog_app_commands__}
-    assert names == {'play', 'playlist', 'radio', 'remove', 'skip', 'stop', 'queue', 'cache', 'stats', 'playing'}
+    assert names == {'play', 'playlist', 'radio', 'remove', 'skip', 'stop', 'queue', 'cache', 'stats', 'playing', 'pause', 'resume', 'back',
+                     'replay', 'seek', 'jump', 'shuffle', 'repeat', 'volume', 'clear', 'undo'}
 
 
 def test_search_results_keep_youtube_order_with_cached_first():
@@ -380,9 +386,9 @@ async def run_remove(songs, item, playing=None):
 
     music_cog.prefetch = prefetch
     player = queue_with(music_cog, songs)
-    stops = []
+    stops = player.stops
     interaction = FakeInteraction()
-    interaction.guild.voice_client = types.SimpleNamespace(stop=lambda: stops.append(1))
+    interaction.guild.voice_client = object()
     interaction.response = FakeResponse()
     await music.Music.remove.callback(music_cog, interaction, item)
     await asyncio.sleep(0)
@@ -454,9 +460,10 @@ async def test_join_says_when_the_voice_server_cannot_be_reached():
         raise TimeoutError
 
     music_cog = full_cog()
-    music_cog.get_player = lambda interaction: None
     channel = SimpleNamespace(name='General', connect=connect)
+    music_cog.get_player = lambda interaction: SimpleNamespace()
     interaction = SimpleNamespace(
+        channel=None,
         response=SimpleNamespace(defer=nothing), followup=SimpleNamespace(send=send),
         guild=SimpleNamespace(voice_client=None), user=SimpleNamespace(voice=SimpleNamespace(channel=channel)))
     assert await music_cog.join(interaction) is False
@@ -613,7 +620,7 @@ async def test_shutdown_saves_the_position_then_leaves_voice(monkeypatch):
     vc = VC()
     music_cog = cog(queued=['b'], playing=types.SimpleNamespace(data=entry('a')))
     music_cog.frozen = False
-    music_cog.voice_rooms = {}
+    music_cog.voice_prefs = {}
     music_cog.store = FakeStore()
     music_cog.bot = types.SimpleNamespace(voice_clients=[vc])
     player = music_cog.players[1]

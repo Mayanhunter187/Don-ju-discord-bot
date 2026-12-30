@@ -21,16 +21,46 @@ COUNTS = {word: n for n, words in enumerate((
     'one', 'two to too couple', 'three', 'four for', 'five', 'six', 'seven', 'eight ate', 'nine', 'ten', 'eleven', 'twelve',
     'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'), 1) for word in words.split()}
 
+TENS = {'thirty': 30, 'forty': 40, 'fifty': 50, 'sixty': 60, 'seventy': 70, 'eighty': 80, 'ninety': 90, 'hundred': 100}
+AMOUNT = r"(?:\d+|a|an|" + '|'.join([*COUNTS, *TENS]) + ")"
+TIME = r"(?:\d+:\d\d|" + AMOUNT + r"\W+(?:minutes?|mins?|seconds?|secs?)(?:\W+(?:and\W+)?" + AMOUNT + r"\W+(?:seconds?|secs?))?)"
+# What may follow "shuffle", "clear" and "undo"
+QUEUE_WORDS = r"(?:\W+(?:the|this|that|it|them|my|whole|entire|queue|cue|list|songs?|playlist|radio|music|everything|all|please))*"
+
 # First match wins; a group is the command's argument
 RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
     ('stats', r"(?:(?:show|open)\W+(?:me\W+)?(?:the\W+)?)?(?:stats|statistics)"),
-    ('unlisten', r"(?:stop|quit) listening.*"),
+    ('unlisten', r"(?:(?:stop|quit)\W+listening|don't\W+listen)(?:\W+to\W+(me)\b)?.*"),
+    # There's no leaving by voice; this only says so
+    ('leave', r"(?:leave|disconnect|go away|get out|get lost|go home|goodbye|bye)\b.*"),
+    ('repeat', r"(?:(?:stop|quit|no|don't|turn off|cancel)\W+(?:the\W+)?(?:repeat|repeating|loop|looping)|unloop|(?:repeat|loop)\W+off)"
+               + QUEUE_WORDS),
+    ('replay', r"(?:replay|restart|start over|again|run it back)" + FILLER + r"|"
+               r"(?:play|start)\W+(?:it|this|that)(?:\W+(?:song|one))?\W+(?:again|over)(?:\W+please)?|"
+               r"(?:play|start)\b.*\bfrom the (?:beginning|start|top)|repeat that"),
+    ('repeat', r"(?:repeat|loop)(?:\W+(?:the|this|my|whole|entire))*\W+(queue|cue|playlist|radio|everything|all)(?:\W+please)?|"
+               r"(?:repeat|loop)" + FILLER),
+    ('seek', r"((?:(?:skip|go|jump|seek|fast)\W+)?(?:(?:forwards?|ahead|back|backwards?|rewind|to|by)\W+)*" + TIME
+             + r"(?:\W+(?:forwards?|ahead|back|in|please))*)"),
+    ('volume', r"(?:turn|crank)\W+(?:(?:it|that|this|the music|the volume|the song)\W+)?(?:up|down)\W+to\W+(" + AMOUNT + r")(?:\W*(?:percent|please))*\W*"),
+    ('volume', r"(?:(?:set|turn|put|change)\W+)?(?:(?:the|your)\W+)?volume\W+(?:(?:up|down)\W+to\W+|to\W+|at\W+)?("
+               + AMOUNT + r"|up|down|max|full|half)(?:\W*(?:percent|a bit|a little|please))*\W*"),
+    ('volume', r"(?:turn|crank)\W+(?:(?:it|that|this|the music|the volume|the song)\W+)?(up|down)(?:\W+(?:the music|the volume|the song|a bit|a little|please))*"),
+    ('volume', r"(?:make it\W+)?(?:(?:a bit|a little)\W+)?(louder|quieter|softer|mute|unmute)" + FILLER),
+    ('pause', r"(?:pause|hold on|hang on)" + FILLER),
+    ('resume', r"(?:resume|unpause|un-pause|continue|keep playing|play)(?:\W+(?:the music|the song|it|playing|please|now))*"),
+    ('back', r"(?:go\W+)?(?:back|previous)(?:\W+a)?" + FILLER + r"|"
+             r"(?:(?:play|go back to|go to)\W+)?(?:the\W+)?(?:previous|last)\W+(?:song|one|track)(?:\W+please)?"),
+    ('shuffle', r"(?:shuffle|mix it up|mix up)" + QUEUE_WORDS),
+    ('clear', r"(?:clear|empty)" + QUEUE_WORDS),
+    ('undo', r"undo" + QUEUE_WORDS + r"|(?:bring|put)\W+(?:it|that|them|the songs?|the queue|the playlist|the radio)\W+back(?:\W+please)?"),
     ('skip', r"skip\W+(?:to the end of\W+)?(?:(?:the|this|that|whole|entire|rest of)\W+)*(playlist|radio)(?:\W+please)?"),
     ('skip', r"skip\W+(all|everything)(?:\W+(?:of|the|them|it|these|those|songs?|tracks?|music|queue|in|please))*|"
              r"skip\W+(?:the\W+)?(?:(?:whole|entire|rest of the)\W+)?(?:queue|cue)"),
     ('skip', r"skip\W+(?:(?:the|next|ahead|a|another)\W+)*(\d+|" + '|'.join(COUNTS) + r")"
              r"(?:\W+(?:of|more|songs?|tracks?|times|please))*"),
     ('skip', r"(?:skip|next)" + FILLER),
+    ('jump', r"(?:jump|skip|go)\W+to\W+(.+)|play\W+(.+?)\W+(?:from|in)\W+the\W+(?:queue|cue)(?:\W+please)?"),
     ('stop', r"stop" + FILLER),
     ('playing', r"(?:what's|what is|whats|was|now) (?:currently )?playing.*|what song is (?:this|that|it).*|"
                 r"(?:what's|what is|whats) (?:this|that) song.*"),
@@ -54,6 +84,7 @@ RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
     # "play some songs by Bassnectar", "the artist Bassnectar"
     ('radio', r"(?:(?:play|start|put on|make|create)\W+)?(?:(?:me|us)\W+)?(?:(?:some|more|the)\W+)*(?:songs|music|stuff) (?:by|from)\W+(.+)|"
               r"(?:(?:play|start|put on|make|create)\W+)?(?:(?:a|an|the)\W+)?artist(?:\W+radio)?(?:\W+(?:for|of|from))?\W+(.+)"),
+    ('playnext', r"(?:play|queue|add|put)\W+(.+?)\W+(?:next|after this)(?:\W+please)?"),
     ('random', r"play\W+(?:(?:something|anything|a)\W+)?random(?:\W+(?:song|one|music))?"),
     ('play', r"(?:play|put on)\W+(.+)"),
     ('help', r"help.*"),
@@ -81,6 +112,8 @@ def parse_command(text):
             argument = next((group for group in found.groups() if group), '')
             if name == 'skip' and re.search(r'queue|cue', said, re.IGNORECASE):
                 argument = 'all'
+            if name == 'repeat':
+                argument = repeat_mode(said)
             # "play some reggae" is a radio too
             if name in ('play', 'radio') and (genre := find_genre(argument)):
                 return 'radio', genre
@@ -98,6 +131,42 @@ def skip_count(said):
     if said in ('all', 'everything'):
         return 'all'
     return max(int(said) if said.isdecimal() else COUNTS.get(said, 1), 1)
+
+def amount(word):
+    if word.isdecimal():
+        return int(word)
+    return 1 if word in ('a', 'an') else {**COUNTS, **TENS}.get(word, 0)
+
+def repeat_mode(said):
+    """What a voice command wants repeated: 'song', 'queue' or 'off'."""
+    if re.search(r"stop|quit|no\b|don't|off|cancel|unloop", said, re.IGNORECASE):
+        return 'off'
+    return 'queue' if re.search(r"queue|cue|playlist|radio|everything|all", said, re.IGNORECASE) else 'song'
+
+def new_volume(said, now):
+    """The volume "up", "half" or "80" means, from 0 to 200. 100 is the usual one."""
+    said = str(said).lower()
+    steps = {'up': 25, 'louder': 25, 'down': -25, 'quieter': -25, 'softer': -25}
+    named = {'max': 200, 'full': 200, 'half': 50, 'mute': 0, 'unmute': 100}
+    wanted = now + steps[said] if said in steps else named[said] if said in named else amount(said)
+    return min(max(wanted, 0), 200)
+
+def seek_target(said, position):
+    """Where in the song "1:30", "+30" or "back twenty seconds" means, in seconds. None if it's no time."""
+    said = said.strip().lower()
+    if clock := re.search(r"(\d+):(\d\d)", said):
+        seconds = int(clock[1]) * 60 + int(clock[2])
+    elif parts := re.findall(r"(\w+)\W+(min|sec)", said):
+        seconds = sum(amount(number) * (60 if unit == 'min' else 1) for number, unit in parts)
+    elif plain := re.fullmatch(r"[+-]?\s*(\d+)\s*s?", said):
+        seconds = int(plain[1])
+    else:
+        return None
+    if said.startswith('-') or re.search(r"\b(?:back|backwards?|rewind)\b", said):
+        return max(position - seconds, 0)
+    if said.startswith('+') or re.search(r"\b(?:forwards?|ahead)\b|^skip\b(?!.*\bto\b)", said):
+        return position + seconds
+    return seconds
 
 def pick_item(titles, said):
     """Which of the queue's titles someone means: its number, or part of its name. None if unclear."""

@@ -39,6 +39,11 @@ class Help(commands.Cog):
                 ("playing", "Show the current song and its progress"),
                 ("playlist", "Play a playlist by its name or link"),
                 ("skip", "Skip a song, several, the playlist or all"),
+                ("pause", "Pause, and `/resume` to carry on"),
+                ("back", "Go back a song, or `/replay` this one"),
+                ("seek", "Move to another part of the song"),
+                ("volume", "Set how loud it is"),
+                ("repeat", "Repeat the song or the queue"),
                 ("stop", "Stop playback and clear the queue")
             ]
             playback_text = "\n".join([f"`/{cmd}` - {desc}" for cmd, desc in playback_cmds])
@@ -47,6 +52,10 @@ class Help(commands.Cog):
             # Queue Management
             queue_cmds = [
                 ("queue", "View the current song queue"),
+                ("jump", "Play something from the queue now"),
+                ("shuffle", "Mix up the queue"),
+                ("clear", "Empty the queue, but let the song finish"),
+                ("undo", "Bring back what was last skipped, stopped, cleared or removed"),
                 ("remove", "Remove a song, or a whole playlist or radio, from the queue"),
                 ("stats", "View listeners, songs played and songs cached, across every server")
             ]
@@ -55,7 +64,7 @@ class Help(commands.Cog):
 
             if self.bot.get_cog('Voice'):
                 embed.add_field(name=f"{icon('mic')} Voice control", inline=False,
-                                value="`/listen` - Turn voice control on or off for yourself, then say \"Don'Ju, help\"")
+                                value="On whenever I'm in a voice channel: say \"Don'Ju, help\". `/listen` turns it off or on.")
 
             # Utility
             utility_cmds = [

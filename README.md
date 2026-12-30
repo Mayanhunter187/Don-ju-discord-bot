@@ -12,8 +12,16 @@ downloaded once and cached on disk, and the queue survives restarts.
 | `/playing` | Show the current song and its progress |
 | `/playlist <name or url>` | Play a playlist, up to 100 songs. A name is searched on YouTube. |
 | `/skip [count]` | Skip to the next song. A number skips several, `playlist` the rest of the playlist or radio, `all` everything. |
+| `/pause`, `/resume` | Pause the song, and carry on |
+| `/back`, `/replay` | Go back to the previous song, or start this one over |
+| `/seek <time>` | Move to a time (`1:30`), or by seconds (`+30`, `-30`) |
+| `/volume <0-200>` | Set how loud it is. 100 is normal. |
+| `/repeat [song, queue or off]` | Repeat the song or the whole queue |
 | `/stop` | Stop playback and clear the queue |
+| `/undo` | Bring back what was last skipped, stopped, cleared or removed, or the queue from when the bot left |
 | `/queue` | Show the queue |
+| `/jump <item>` | Play something from the queue now, and keep the rest |
+| `/shuffle`, `/clear` | Mix up the queue, or empty it but let the song finish |
 | `/remove <item>` | Remove a song from the queue. A playlist or radio counts as one item; if one of its songs is playing, that is skipped too. |
 | `/cache` | Show cache size and the largest cached songs |
 | `/sync` | Clear guild-specific commands (admin only) |
@@ -21,6 +29,21 @@ downloaded once and cached on disk, and the queue survives restarts.
 
 Songs longer than 10 minutes are refused. Playlists have to be public or unlisted;
 a link to a song inside a playlist (`watch?v=...&list=...`) plays just that song.
+
+What's playing is one message, the player card, with buttons for most of the above.
+It updates itself and moves down when a new song starts.
+
+The bot leaves the voice channel after 5 minutes with nothing playing, or with nobody
+there even if something is.
+
+### Voice control
+
+With `VOICE_TRIAL=1`, saying "Don'Ju" and a command does the same as typing it; "Don'Ju,
+help" lists what it knows (`phrases.py`). It listens to everyone in its voice channel
+whenever it's in one, and tells people before it does. "Don'Ju, stop listening" or
+`/listen` turns that off until someone turns it on again, and "stop listening to me" or
+`/listen just me` leaves one person out for good. Speech is recognized in the pod
+(`speech.py`), and audio is never saved. Leaving the channel is not something it does by voice.
 
 ## How it runs
 
