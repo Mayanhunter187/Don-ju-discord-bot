@@ -553,7 +553,7 @@ async def test_shutdown_saves_the_position_then_leaves_voice(monkeypatch):
     vc = VC()
     music_cog = cog(queued=['b'], playing=types.SimpleNamespace(data=entry('a')))
     music_cog.frozen = False
-    music_cog.listeners = {}
+    music_cog.voice_rooms = {}
     music_cog.store = FakeStore()
     music_cog.bot = types.SimpleNamespace(voice_clients=[vc])
     player = music_cog.players[1]

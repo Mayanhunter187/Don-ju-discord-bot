@@ -241,16 +241,16 @@ def room():
     current = SimpleNamespace(title='Now', webpage_url='u', thumbnail=None, duration=60, requested_by='me',
                               is_cached=True, data=song('now'))
     cog.players = {9: SimpleNamespace(current=current, queue=queue, playback_start_time=None)}
-    cog.listeners = {}
+    cog.voice_rooms = {}
     cog.stats = SimpleNamespace(plays=lambda song_id: 2)
     cog.save_state = lambda: None
     cog.prefetch_next = lambda player: None
     bot = SimpleNamespace(get_cog=lambda name: cog)
     cog.bot = bot
-    spot = object()
+    spot = SimpleNamespace(name='General', members=[])
     guild = SimpleNamespace(id=9, voice_client=VoiceClient(spot))
-    user = SimpleNamespace(id=ME, name='me', display_name='Me', mention='<@1>', guild=guild, voice=SimpleNamespace(channel=spot))
-    guild.get_member = {ME: user}.get
+    user = SimpleNamespace(id=ME, name='me', display_name='Me', mention='<@1>', bot=False, guild=guild, voice=SimpleNamespace(channel=spot))
+    spot.members += [user, SimpleNamespace(id=99, bot=True)]
     channel = Channel()
     return SimpleNamespace(voice=voice.Voice(bot), music=cog, bot=bot, guild=guild, user=user, channel=channel,
                            queue=lambda: [s['id'] for s in queue._queue])
@@ -412,15 +412,17 @@ async def wait_for(condition):
         while not condition():
             await asyncio.sleep(0.02)
 
+def other(room):
+    return SimpleNamespace(id=OTHER, name='other', display_name='Other', mention='<@2>', bot=False, guild=room.guild,
+                           voice=SimpleNamespace(channel=room.user.voice.channel))
+
 async def test_session_acts_and_never_logs_speech(room, ears, caplog):
     caplog.set_level('DEBUG')
     ears += ["Don't tell anyone", "Don'Ju skip", "", "Don'Ju what about secrets", "Don'Ju stop listening"]
-    room.voice.begin(room.guild, room.channel, room.user)
-    room.voice.begin(room.guild, room.channel, room.user)  # a second time changes nothing
-    await wait_for(lambda: room.music.listeners.get(9) == {ME})
-    await wait_for(lambda: not room.voice.sessions and FakeSpeech.stopped)
+    room.voice.open_room(room.guild, room.channel, told={ME})
+    room.voice.open_room(room.guild, room.channel, told={ME})  # a second time changes nothing
+    await wait_for(lambda: FakeSpeech.stopped)
     assert room.guild.voice_client.stopped == 1
-    assert room.music.listeners[9] == set()
     assert (FakeSpeech.started, FakeSpeech.stopped) == (1, 1)
     assert "4 clips, 3 commands" in caplog.text
     # Everyone sees what was said to the bot, and nothing else
@@ -428,60 +430,124 @@ async def test_session_acts_and_never_logs_speech(room, ears, caplog):
     assert [text.split('> ')[1].split('\n')[0] for text in heard] == ["Don'Ju, skip", "Don'Ju, what about secrets", "Don'Ju, stop listening"]
     assert not any('tell anyone' in message.text for message in room.channel.messages)
     assert "tell anyone" not in caplog.text and "secrets" not in caplog.text
+    # Still on for others, but never again for this person
+    assert room.voice.rooms[9].off == {ME}
+    await asyncio.sleep(0.1)
+    assert not room.voice.sessions
+    await room.voice.cog_unload()
 
-async def test_listen_tells_everyone(room, ears):
-    replies, removed = [], []
+@pytest.fixture
+def listen(room, monkeypatch):
+    monkeypatch.setattr(voice, 'WATCH_SECONDS', 0.05)
+    room.replies = []
 
     async def reply(text, *, ephemeral=False, **kwargs):
-        replies.append((text, ephemeral))
+        room.replies.append((text, ephemeral))
 
     async def join(interaction):
         return True
 
     async def delete():
-        removed.append(True)
+        pass
 
     room.music.join = join
     interaction = SimpleNamespace(user=room.user, guild=room.guild, channel=room.channel, delete_original_response=delete,
                                   response=SimpleNamespace(send_message=reply))
-    await room.voice.listen.callback(room.voice, interaction)
-    assert 'more like this' in room.channel.messages[0].text and not room.channel.messages[0].delete_after
-    assert removed
-    await wait_for(lambda: FakeSpeech.started)
-    await room.voice.listen.callback(room.voice, interaction)
-    assert 'off for Me' in replies[0][0] and not replies[0][1]
-    await wait_for(lambda: not room.voice.sessions)
+    return lambda who='everyone': room.voice.listen.callback(room.voice, interaction, who)
+
+async def test_listen_is_for_everyone_in_the_channel(room, ears, listen):
+    await listen()
+    assert 'everyone in General' in room.channel.messages[0].text and 'more like this' in room.channel.messages[0].text
+    await wait_for(lambda: set(room.voice.sessions) == {(9, ME)})  # not the bot
+    assert len(room.channel.messages) == 1
+
+    # Someone who joins later is told first, once
+    late = other(room)
+    room.user.voice.channel.members.append(late)
+    await wait_for(lambda: set(room.voice.sessions) == {(9, ME), (9, OTHER)})
+    assert [message.text for message in room.channel.messages if '<@2>' in message.text] and len(room.channel.messages) == 2
+
+    # One person can opt out, and in again
+    await listen('just me')
+    await wait_for(lambda: set(room.voice.sessions) == {(9, OTHER)})
+    await asyncio.sleep(0.15)
+    assert set(room.voice.sessions) == {(9, OTHER)} and "not listening to **Me**" in room.replies[-1][0]
+    await listen('just me')
+    await wait_for(lambda: len(room.voice.sessions) == 2)
+
+    await listen()
+    assert 'Voice control is off' in room.replies[-1][0] and not room.replies[-1][1]
+    await wait_for(lambda: not room.voice.sessions and not room.voice.rooms and FakeSpeech.stopped)
+    assert not room.music.voice_rooms
+    await listen('just me')
+    assert 'Voice control is off' in room.replies[-1][0]
+
+async def test_listen_needs_you_in_the_channel(room, ears, listen):
+    room.user.voice = None
+    await listen()
+    assert 'Join my voice channel' in room.replies[-1][0] and not room.voice.rooms
+
+async def test_nobody_is_heard_before_being_told(room, ears, monkeypatch):
+    async def send(*args, **kwargs):
+        raise RuntimeError('no permission')
+
+    room.channel.send = send
+    room.voice.open_room(room.guild, room.channel)
+    await wait_for(lambda: not room.voice.rooms)
+    assert not room.voice.sessions and not FakeSpeech.started
+
+async def test_a_crash_turns_it_off_with_one_message(room, ears, monkeypatch, listen):
+    async def start(self):
+        raise RuntimeError('no model')
+
+    monkeypatch.setattr(FakeSpeech, 'start', start)
+    room.user.voice.channel.members.append(other(room))
+    await listen()
+    await wait_for(lambda: not room.voice.rooms and not room.voice.sessions)
+    assert sum('stopped working' in message.text for message in room.channel.messages) == 1
 
 async def test_session_ends_when_the_person_leaves(room, ears, monkeypatch):
     monkeypatch.setattr(voice, 'AWAY_SECONDS', 0.2)
-    room.voice.begin(room.guild, room.channel, room.user)
+    room.voice.open_room(room.guild, room.channel, told={ME})
     await wait_for(lambda: FakeSpeech.started)
+    room.user.voice.channel.members.clear()
     room.user.voice = None
     await wait_for(lambda: not room.voice.sessions)
+    room.guild.voice_client = None  # and the bot too
+    await wait_for(lambda: not room.voice.rooms)
 
-async def test_session_ends_when_the_bot_reconnects_elsewhere(room, ears, monkeypatch):
+async def test_carries_on_when_the_bot_reconnects(room, ears, monkeypatch):
     monkeypatch.setattr(voice, 'AWAY_SECONDS', 0.2)
-    room.voice.begin(room.guild, room.channel, room.user)
-    await wait_for(lambda: FakeSpeech.started)
+    monkeypatch.setattr(voice, 'WATCH_SECONDS', 0.05)
+    room.voice.open_room(room.guild, room.channel, told={ME})
+    await wait_for(lambda: room.voice.sessions)
+    first = room.voice.sessions[9, ME]
     room.guild.voice_client = VoiceClient(room.user.voice.channel)
-    await wait_for(lambda: not room.voice.sessions)
+    await wait_for(lambda: room.voice.sessions.get((9, ME), first) is not first)
+    await room.voice.cog_unload()
+    await wait_for(lambda: not room.voice.sessions and not room.voice.rooms)
 
 async def test_listening_carries_on_after_a_restart(room, ears):
-    await room.voice.on_playback_restored(room.guild, room.channel, [ME, OTHER])
-    assert list(room.voice.sessions) == [(9, ME)]
+    room.user.voice.channel.members.append(other(room))
+    await room.voice.on_playback_restored(room.guild, room.channel, None)
+    assert not room.voice.rooms
+    await room.voice.on_playback_restored(room.guild, room.channel, {'off': [OTHER], 'told': [ME, OTHER]})
+    await wait_for(lambda: list(room.voice.sessions) == [(9, ME)])
+    assert not room.channel.messages
     await room.voice.cog_unload()
-    await wait_for(lambda: not room.voice.sessions)
+    await wait_for(lambda: not room.voice.sessions and not room.voice.rooms)
 
-async def test_saved_state_keeps_who_is_listening(room):
+async def test_saved_state_keeps_voice_control(room):
     saved = []
     del room.music.save_state
     room.music.frozen = False
     room.music.store = SimpleNamespace(save=saved.append)
-    room.music.listeners = {9: {ME}}
     room.music.players[9].guild = SimpleNamespace(voice_client=SimpleNamespace(channel=SimpleNamespace(id=5)))
     room.music.players[9].channel = SimpleNamespace(id=6)
     room.music.save_state()
-    assert saved[0][9]['listeners'] == [ME]
+    room.music.voice_rooms = {9: SimpleNamespace(off={OTHER}, told={ME, OTHER})}
+    room.music.save_state()
+    assert [state[9]['voice_control'] for state in saved] == [None, {'off': [OTHER], 'told': [ME, OTHER]}]
 
 def test_only_loads_when_turned_on(monkeypatch):
     added = []

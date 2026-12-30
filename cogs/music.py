@@ -582,7 +582,7 @@ class Music(commands.Cog):
         self.prefetch_tasks = set()  # keeps the tasks from being garbage collected
         self.stats = Stats(bot, self.song_store)
         self.stats_task = None
-        self.listeners = {}  # guild id -> ids of the people with voice control on (cogs/voice.py)
+        self.voice_rooms = {}  # guild id -> where voice control is on (cogs/voice.py)
         self.cleanup_partial_files()
         metrics.QUEUE_LENGTH.set_function(lambda: sum(p.queue.qsize() for p in list(self.players.values())))
         metrics.VOICE_CONNECTIONS.set_function(lambda: len(self.bot.voice_clients))
@@ -763,11 +763,12 @@ class Music(commands.Cog):
 
             # Only save if there's something in the queue
             if queue_list:
+                room = self.voice_rooms.get(guild_id)
                 state[guild_id] = {
                     'voice_channel': player.guild.voice_client.channel.id if player.guild.voice_client else None,
                     'text_channel': player.channel.id,
                     'queue': queue_list,
-                    'listeners': sorted(self.listeners.get(guild_id, ())),
+                    'voice_control': {'off': sorted(room.off), 'told': sorted(room.told)} if room else None,
                 }
 
         self.store.save(state)
@@ -802,7 +803,7 @@ class Music(commands.Cog):
                     await player.queue.put(song)
                 # The first song was playing; pick it up where it was
                 player.seek_position = queue[0].get('_resume_position', 0)
-                self.bot.dispatch('playback_restored', guild, text_channel, data.get('listeners', []))
+                self.bot.dispatch('playback_restored', guild, text_channel, data.get('voice_control'))
                 if self.bot.warmed_up:
                     # A live handover is a short gap in the song; don't announce it
                     player.quiet_start = True

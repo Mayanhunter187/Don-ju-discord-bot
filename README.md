@@ -138,10 +138,11 @@ session.
 
 ## Voice control
 
-`/listen` turns voice control on for the person who runs it: they say "Don'Ju, skip",
+`/listen` turns voice control on for everyone in the bot's voice channel: they say "Don'Ju, skip",
 "Don'Ju, play" and a song, "Don'Ju, help" and so on, and it does what the slash
-command does. On for the test bot only (`VOICE_TRIAL=1`). Only the audio of people
-who turned it on is decrypted (`hearing.py`), speech becomes text in the pod
+command does. On for the test bot only (`VOICE_TRIAL=1`). People who join later are told
+first, and anyone can opt out ("Don'Ju, stop listening" or `/listen just me`); their
+audio isn't decrypted (`hearing.py`). Speech becomes text in the pod
 (`speech.py`, faster-whisper `tiny.en`) and `phrases.py` works out the command. What
 they say to the bot is posted in the channel; audio is never saved, and what was said
 is never logged.

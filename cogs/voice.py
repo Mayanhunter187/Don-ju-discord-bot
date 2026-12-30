@@ -1,7 +1,7 @@
 """Voice control: after /listen, "Don'Ju, skip" does what /skip does.
 
-The bot only listens to people who turned it on for themselves, and only while
-they're in its voice channel. On when VOICE_TRIAL=1 (the test bot).
+One /listen turns it on for everyone in the bot's voice channel. People are told
+before they're listened to, and anyone can opt out. On when VOICE_TRIAL=1 (the test bot).
 """
 import asyncio
 import contextlib
@@ -9,6 +9,7 @@ import logging
 import os
 import time
 from types import SimpleNamespace
+from typing import Literal
 
 import discord
 from discord import app_commands
@@ -25,7 +26,9 @@ log = logging.getLogger(__name__)
 
 KEEP_ALIVE = 5
 AWAY_SECONDS = 5  # out of the bot's channel this long ends it
-MAX_LISTENERS = 5  # they share one speech process
+MAX_LISTENERS = 10  # they share one speech process
+WATCH_SECONDS = 1  # how often to look for people who joined
+STALE_SECONDS = 8  # don't act on something said this long ago
 NOTICE_SECONDS = 15  # how long messages only meant for the speaker stay up
 
 NO_MENTIONS = discord.AllowedMentions.none()
@@ -39,7 +42,7 @@ GUIDE = (
     "• **stop** (clears the queue, like /stop)\n"
     "• **what's playing**, **show the queue**, **stats**\n"
     "• **remove** and a song name, its number, **the radio** or **the playlist**\n"
-    "• **stop listening**")
+    "• **stop listening** (to you)")
 
 class VoiceInteraction:
     """Stands in for a slash command's interaction, so voice runs the same code.
@@ -97,6 +100,7 @@ class VoiceInteraction:
 class Voice(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
+        self.rooms = {}  # guild id -> where voice control is on
         self.sessions = {}  # (guild id, user id) -> event that ends the session
         self.tasks = set()  # keeps them from being garbage collected
         self.speech = None
@@ -112,47 +116,112 @@ class Voice(commands.Cog):
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
 
-    @app_commands.command(name="listen", description="Turns voice control on or off for you: say \"Don'Ju, skip\"")
+    @app_commands.command(name="listen", description="Turns voice control on or off for everyone in the voice channel")
+    @app_commands.describe(who="\"just me\" stops or starts listening to only you, while it's on")
     @app_commands.guild_only()
-    async def listen(self, interaction: discord.Interaction):
-        """Start or stop listening to the person who asked."""
+    async def listen(self, interaction: discord.Interaction, who: Literal['everyone', 'just me'] = 'everyone'):
+        """Start or stop listening to the people in the voice channel."""
         user = interaction.user
         guild = interaction.guild
-        running = self.sessions.get((guild.id, user.id))
-        if running:
-            running.set()
-            return await interaction.response.send_message(self.off(user), allowed_mentions=NO_MENTIONS)
-        if len(self.sessions) >= MAX_LISTENERS:
-            return await interaction.response.send_message(
-                f"{icon('error')} I can only listen to {MAX_LISTENERS} people at a time.", ephemeral=True)
         vc = guild.voice_client
         if not user.voice or (vc and vc.channel != user.voice.channel):
             return await interaction.response.send_message(err("Join my voice channel first!"), ephemeral=True)
 
+        room = self.rooms.get(guild.id)
+        if who == 'just me':
+            if not room:
+                return await interaction.response.send_message(err("Voice control is off. **/listen** turns it on."), ephemeral=True)
+            return await interaction.response.send_message(self.leave_out(guild, room, user, user.id not in room.off),
+                                                           allowed_mentions=NO_MENTIONS)
+        if room:
+            room.stop.set()
+            return await interaction.response.send_message(f"{icon('mic_off')} Voice control is off.")
+
         # Acknowledges the command, and joins if needed
         if not await self.music.join(interaction):
             return
-        # For everyone, so they know who the bot hears and how to use it. Replies to
+        # For everyone, so they know the bot hears them and how to use it. Replies to
         # the command are private, so this is a message of its own.
         await interaction.channel.send(embed=card(
-            'mic', f"Voice control is on for {discord.utils.escape_markdown(user.display_name)}",
+            'mic', f"Voice control is on for everyone in {discord.utils.escape_markdown(user.voice.channel.name)}",
             "Give me a few seconds to get ready.\n", GUIDE,
-            "-# I only hear people who use /listen. What they say to me after \"Don'Ju\" is shown here; "
-            "no audio is saved. It ends when they leave the channel or use /listen again."))
+            "-# I listen for \"Don'Ju\" from everyone in the channel, also those who join later. What you say to me "
+            "after it is shown here; the rest is thrown away and no audio is saved.",
+            "-# Don't want that? Say \"Don'Ju, stop listening\" or use **/listen just me**. "
+            "**/listen** turns it off for everyone."))
         with contextlib.suppress(discord.HTTPException):
             await interaction.delete_original_response()
-        self.begin(guild, interaction.channel, user)
+        self.open_room(guild, interaction.channel, told={member.id for member in self.people(guild)})
 
     @commands.Cog.listener()
-    async def on_playback_restored(self, guild, channel, user_ids):
-        """After an update or restart, keep listening to the people who had it on."""
-        for user_id in user_ids:
-            user = guild.get_member(user_id)
-            if user and self.in_channel(user):
-                self.begin(guild, channel, user)
+    async def on_playback_restored(self, guild, channel, saved):
+        """After an update or restart, carry on where voice control was on."""
+        if saved:
+            self.open_room(guild, channel, off=set(saved['off']), told=set(saved['told']))
 
-    def off(self, user):
-        return f"{icon('mic_off')} Voice control is off for {discord.utils.escape_markdown(user.display_name)}."
+    def people(self, guild):
+        """The people in the bot's voice channel."""
+        vc = guild.voice_client
+        return [member for member in vc.channel.members if not member.bot] if vc else []
+
+    def open_room(self, guild, channel, *, off=(), told=()):
+        if guild.id not in self.rooms:
+            # off: who doesn't want to be heard. told: who knows it's on.
+            room = SimpleNamespace(channel=channel, off=set(off), told=set(told), stop=asyncio.Event())
+            self.rooms[guild.id] = room
+            self.spawn(self.watch(guild, room))
+
+    async def watch(self, guild, room):
+        """Listen to whoever is in the bot's channel, until it's turned off or the bot leaves."""
+        self.music.voice_rooms[guild.id] = room
+        self.music.save_state()
+        last_here = time.monotonic()
+        try:
+            while not room.stop.is_set():
+                if guild.voice_client:
+                    last_here = time.monotonic()
+                elif time.monotonic() - last_here > AWAY_SECONDS:
+                    break
+                for member in self.people(guild):
+                    if member.id in room.off or (guild.id, member.id) in self.sessions or len(self.sessions) >= MAX_LISTENERS:
+                        continue
+                    if member.id not in room.told:
+                        await self.tell(room, member)
+                    self.begin(guild, room, member)
+                with contextlib.suppress(TimeoutError):
+                    async with asyncio.timeout(WATCH_SECONDS):
+                        await room.stop.wait()
+        finally:
+            for (guild_id, _), stop in self.sessions.items():
+                if guild_id == guild.id:
+                    stop.set()
+            del self.rooms[guild.id]
+            self.music.voice_rooms.pop(guild.id, None)
+            self.music.save_state()
+
+    async def tell(self, room, member):
+        """Nobody is listened to without being told."""
+        await room.channel.send(
+            f"{icon('mic')} {member.mention} voice control is on in your channel: I listen for **\"Don'Ju\"**, and what you say "
+            "to me after it is shown here. No audio is saved. Say **\"Don'Ju, help\"** for what I can do, or "
+            "**\"Don'Ju, stop listening\"** and I won't listen to you.",
+            allowed_mentions=discord.AllowedMentions(users=[member]))
+        room.told.add(member.id)
+        self.music.save_state()
+
+    def leave_out(self, guild, room, user, out):
+        """Stop, or start again, listening to one person. Returns what to tell everyone."""
+        name = discord.utils.escape_markdown(user.display_name)
+        if out:
+            room.off.add(user.id)
+            if stop := self.sessions.get((guild.id, user.id)):
+                stop.set()
+        else:
+            room.off.discard(user.id)
+        self.music.save_state()
+        if out:
+            return f"{icon('mic_off')} I'm not listening to **{name}** anymore. **/listen just me** turns it back on."
+        return f"{icon('mic')} I'm listening to **{name}** again."
 
     async def respond(self, command, interaction):
         # Everyone sees what was said to the bot, whatever comes of it
@@ -160,23 +229,21 @@ class Voice(commands.Cog):
             await interaction.show()
         await self.run(command, interaction)
 
-    def begin(self, guild, channel, user):
+    def begin(self, guild, room, user):
         key = (guild.id, user.id)
         if key not in self.sessions:
             self.sessions[key] = asyncio.Event()
-            self.spawn(self.session(guild, channel, user, self.sessions[key]))
+            self.spawn(self.session(guild, room, user, self.sessions[key]))
 
     def in_channel(self, user):
         vc = user.guild.voice_client
         return bool(vc and user.voice and user.voice.channel == vc.channel)
 
-    async def session(self, guild, channel, user, stop):
+    async def session(self, guild, room, user, stop):
         """Listen to one person until they stop it or leave."""
+        channel = room.channel
         vc = guild.voice_client
         listener = Listener(vc, user.id)
-        listeners = self.music.listeners.setdefault(guild.id, set())
-        listeners.add(user.id)
-        self.music.save_state()
         clips = commands_heard = 0
         log.info("Voice control started")
         try:
@@ -199,6 +266,9 @@ class Voice(commands.Cog):
                     continue
                 clips += 1
                 async with self.speech_lock:
+                    # Several people talking at once can get ahead of it
+                    if time.monotonic() - now > STALE_SECONDS:
+                        continue
                     text = await self.speech.transcribe(pcm)
                 command = parse_command(text)
                 if not command:
@@ -207,20 +277,19 @@ class Voice(commands.Cog):
                 interaction = VoiceInteraction(self.bot, guild, channel, user, after_name(text))
                 if command[0] == 'unlisten':
                     await interaction.show()
-                    await channel.send(self.off(user), allowed_mentions=NO_MENTIONS)
+                    await channel.send(self.leave_out(guild, room, user, True), allowed_mentions=NO_MENTIONS)
                     break
                 # In the background: finding a song takes seconds, and "skip" shouldn't wait for it
                 self.spawn(self.respond(command, interaction))
         except Exception as e:
             log.warning(f"Voice control failed: {e!r}")
-            with contextlib.suppress(discord.HTTPException):
-                await channel.send(err(f"Voice control stopped working for {user.display_name}. Use /listen to try again."),
-                                   delete_after=NOTICE_SECONDS)
+            if not room.stop.is_set():
+                room.stop.set()
+                with contextlib.suppress(discord.HTTPException):
+                    await channel.send(err("Voice control stopped working. Use /listen to try again."))
         finally:
             listener.stop()
             del self.sessions[guild.id, user.id]
-            listeners.discard(user.id)
-            self.music.save_state()
             if not self.sessions:
                 await self.stop_speech()
             # Counts only: what was said is never logged
@@ -247,7 +316,7 @@ class Voice(commands.Cog):
                 self.speech = None
 
     async def cog_unload(self):
-        for stop in self.sessions.values():
+        for stop in [*(room.stop for room in self.rooms.values()), *self.sessions.values()]:
             stop.set()
         if self.speech:
             await self.speech.stop()
