@@ -5,6 +5,7 @@ LEADER = Gauge('donju_leader', '1 if this replica holds the leader lease')
 DISCORD_CONNECTED = Gauge('donju_discord_connected', '1 while this replica has a live Discord gateway connection')
 DISCORD_LATENCY = Gauge('donju_discord_latency_seconds', 'Discord gateway heartbeat latency')
 VOICE_CONNECTIONS = Gauge('donju_voice_connections', 'Voice channels the bot is connected to')
+LISTENERS = Gauge('donju_listeners', 'People in voice channels with the bot, over all servers')
 QUEUE_LENGTH = Gauge('donju_queue_length', 'Songs waiting in all queues, not counting the ones playing')
 
 SONGS_PLAYED = Counter('donju_songs_played_total', 'Songs started', ['source'])  # cache | store | download

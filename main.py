@@ -18,6 +18,7 @@ import metrics
 from kube import KubeClient
 from leader import LeaderElector
 from state import StateStore
+import style
 import youtube
 
 # Load environment variables
@@ -48,6 +49,7 @@ class MusicBot(commands.Bot):
                          tree_cls=CommandTree)
         self.state_store = state_store
         self.sync_task = None
+        self.icons_task = None
         self.start_task = None
         self.active = asyncio.Event()  # set while this replica is the one in charge
         self.warmed_up = False  # connected before taking over, so playback barely stops
@@ -87,6 +89,7 @@ class MusicBot(commands.Bot):
         # setup_hook runs before the gateway connects, and the sync has taken
         # ~45s, so run it in the background instead of holding up a takeover
         self.sync_task = asyncio.create_task(self.sync_commands())
+        self.icons_task = asyncio.create_task(style.load_icons(self))
 
     async def sync_commands(self):
         """Register the slash commands globally. Commands registered by an
@@ -99,8 +102,9 @@ class MusicBot(commands.Bot):
             log.error(f"Failed to sync commands: {e}")
 
     async def close(self):
-        if self.sync_task:
-            self.sync_task.cancel()
+        for task in (self.sync_task, self.icons_task):
+            if task:
+                task.cancel()
         await super().close()
 
     async def on_ready(self):
@@ -199,7 +203,7 @@ async def main():
             if elector and music and stop.is_set() and bot.start_task in pending:
                 # Keep playing until a standby has connected and has the song
                 music.save_state()
-                await music.store.flush()
+                await asyncio.gather(music.store.flush(), music.stats.save())
                 ready = await elector.offer_handover()
                 log.info("Handing over" if ready else "No standby got ready in time, stopping anyway")
             bot.active.clear()

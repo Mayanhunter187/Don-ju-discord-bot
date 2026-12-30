@@ -1,0 +1,192 @@
+"""What people say to the bot, and which command they mean."""
+import difflib
+import re
+
+from genres import find_genre
+
+# How the speech model writes "Don'Ju" ("Don'Ju's", "Don't'Ju", "Don'Juice").
+# "Don't you" is left out: people say that all the time.
+WAKE = re.compile(
+    r"\W*(?:(?:hey|ok|okay|yo)\W+)?don\W*t?\W*(?:ju|jew|joo|juice)(?:\W?s)?\b\W*(.*)", re.IGNORECASE | re.DOTALL)
+
+# Only these may follow "skip" and "stop", so "Don'Ju, stop being weird" doesn't clear the queue
+FILLER = r"(?:\W+(?:this|that|the|it|one|song|track|music|playing|now|please))*"
+
+# "songs like", "play some more music like", "more like"
+SIMILAR = (r"(?:(?:play|start|put on)\W+)?(?:(?:(?:some|more)\W+)*(?:songs|music|something|stuff)|(?:some\W+)?more)"
+           r"\W+(?:like|similar to)")
+THIS = r"(?:\W+(?:this|that|it|the current)(?:\W+(?:song|one|track))?(?:\W+please)?)"
+# "two" and "to" sound the same
+COUNTS = {word: n for n, words in enumerate((
+    'one', 'two to too couple', 'three', 'four for', 'five', 'six', 'seven', 'eight ate', 'nine', 'ten', 'eleven', 'twelve',
+    'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'), 1) for word in words.split()}
+
+TENS = {'thirty': 30, 'forty': 40, 'fifty': 50, 'sixty': 60, 'seventy': 70, 'eighty': 80, 'ninety': 90, 'hundred': 100}
+AMOUNT = r"(?:\d+|a|an|" + '|'.join([*COUNTS, *TENS]) + ")"
+TIME = r"(?:\d+:\d\d|" + AMOUNT + r"\W+(?:minutes?|mins?|seconds?|secs?)(?:\W+(?:and\W+)?" + AMOUNT + r"\W+(?:seconds?|secs?))?)"
+# What may follow "shuffle", "clear" and "undo"
+QUEUE_WORDS = r"(?:\W+(?:the|this|that|it|them|my|whole|entire|queue|cue|list|songs?|playlist|radio|music|everything|all|please))*"
+
+# First match wins; a group is the command's argument
+RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
+    ('stats', r"(?:(?:show|open)\W+(?:me\W+)?(?:the\W+)?)?(?:stats|statistics)"),
+    ('unlisten', r"(?:(?:stop|quit)\W+listening|don't\W+listen)(?:\W+to\W+(me)\b)?.*"),
+    # There's no leaving by voice; this only says so
+    ('leave', r"(?:leave|disconnect|go away|get out|get lost|go home|goodbye|bye)\b.*"),
+    ('repeat', r"(?:(?:stop|quit|no|don't|turn off|cancel)\W+(?:the\W+)?(?:repeat|repeating|loop|looping)|unloop|(?:repeat|loop)\W+off)"
+               + QUEUE_WORDS),
+    ('replay', r"(?:replay|restart|start over|again|run it back)" + FILLER + r"|"
+               r"(?:play|start)\W+(?:it|this|that)(?:\W+(?:song|one))?\W+(?:again|over)(?:\W+please)?|"
+               r"(?:play|start)\b.*\bfrom the (?:beginning|start|top)|repeat that"),
+    ('repeat', r"(?:repeat|loop)(?:\W+(?:the|this|my|whole|entire))*\W+(queue|cue|playlist|radio|everything|all)(?:\W+please)?|"
+               r"(?:repeat|loop)" + FILLER),
+    ('seek', r"((?:(?:skip|go|jump|seek|fast)\W+)?(?:(?:forwards?|ahead|back|backwards?|rewind|to|by)\W+)*" + TIME
+             + r"(?:\W+(?:forwards?|ahead|back|in|please))*)"),
+    ('volume', r"(?:turn|crank)\W+(?:(?:it|that|this|the music|the volume|the song)\W+)?(?:up|down)\W+to\W+(" + AMOUNT + r")(?:\W*(?:percent|please))*\W*"),
+    ('volume', r"(?:(?:set|turn|put|change)\W+)?(?:(?:the|your)\W+)?volume\W+(?:(?:up|down)\W+to\W+|to\W+|at\W+)?("
+               + AMOUNT + r"|up|down|max|full|half)(?:\W*(?:percent|a bit|a little|please))*\W*"),
+    ('volume', r"(?:turn|crank)\W+(?:(?:it|that|this|the music|the volume|the song)\W+)?(up|down)(?:\W+(?:the music|the volume|the song|a bit|a little|please))*"),
+    ('volume', r"(?:make it\W+)?(?:(?:a bit|a little)\W+)?(louder|quieter|softer|mute|unmute)" + FILLER),
+    ('pause', r"(?:pause|hold on|hang on)" + FILLER),
+    ('resume', r"(?:resume|unpause|un-pause|continue|keep playing|play)(?:\W+(?:the music|the song|it|playing|please|now))*"),
+    ('back', r"(?:go\W+)?(?:back|previous)(?:\W+a)?" + FILLER + r"|"
+             r"(?:(?:play|go back to|go to)\W+)?(?:the\W+)?(?:previous|last)\W+(?:song|one|track)(?:\W+please)?"),
+    ('shuffle', r"(?:shuffle|mix it up|mix up)" + QUEUE_WORDS),
+    ('clear', r"(?:clear|empty)" + QUEUE_WORDS),
+    ('undo', r"undo" + QUEUE_WORDS + r"|(?:bring|put)\W+(?:it|that|them|the songs?|the queue|the playlist|the radio)\W+back(?:\W+please)?"),
+    ('skip', r"skip\W+(?:to the end of\W+)?(?:(?:the|this|that|whole|entire|rest of)\W+)*(playlist|radio)(?:\W+please)?"),
+    ('skip', r"skip\W+(all|everything)(?:\W+(?:of|the|them|it|these|those|songs?|tracks?|music|queue|in|please))*|"
+             r"skip\W+(?:the\W+)?(?:(?:whole|entire|rest of the)\W+)?(?:queue|cue)"),
+    ('skip', r"skip\W+(?:(?:the|next|ahead|a|another)\W+)*(\d+|" + '|'.join(COUNTS) + r")"
+             r"(?:\W+(?:of|more|songs?|tracks?|times|please))*"),
+    ('skip', r"(?:skip|next)" + FILLER),
+    ('jump', r"(?:jump|skip|go)\W+to\W+(.+)|play\W+(.+?)\W+(?:from|in)\W+the\W+(?:queue|cue)(?:\W+please)?"),
+    ('stop', r"stop" + FILLER),
+    ('playing', r"(?:what's|what is|whats|was|now) (?:currently )?playing.*|what song is (?:this|that|it).*|"
+                r"(?:what's|what is|whats) (?:this|that) song.*"),
+    ('queue', r"(?:(?:show|open|what's|what is|whats)\W+(?:me\W+)?(?:in\W+|on\W+)?(?:the\W+)?)?(?:queue|cue|q)|"
+              r"(?:what's|what is|whats) (?:up )?next"),
+    ('remove', r"(?:remove|delete)\W+(.+)"),
+    ('playlist', r"(?:(?:play|start|put on|queue up|queue|add)\W+)?(?:(?:me|us)\W+)?(?:(?:a|the|my)\W+)?playlist\W+"
+                 r"(?:(?:called|named|of|for|with|by)\W+)?(.+)|"
+                 r"(?:play|start|put on|queue up|queue|add)\W+(?:(?:me|us)\W+)?(?:(?:a|an|the|my|some)\W+)?"
+                 r"(?!(?:a|an|the|my|some|this|that)\W+playlist)(.+?)\W+playlist(?:\W+please)?"),
+    # No argument: like the song that's playing
+    ('radio', r"(?:(?:play|start|put on|turn on|make|create)\W+)?(?:(?:me|us)\W+)?(?:(?:a|the)\W+)?radio(?:\W+(?:of|for|from|with|like))?" + THIS + "?|"
+              + SIMILAR + THIS),
+    # Not "play radio ...": that may be a song, like Radio Ga Ga
+    ('radio', r"radio\W+(?:(?:of|for|from|with|like|by)\W+)?(?:the artist\W+)?(.+?)(?:\W+radio)?|"
+              r"(?:play|start|put on|make|create)\W+(?:(?:me|us)\W+)?(?:(?:a|the)\W+)?"
+              r"radio\W+(?:of|for|from|with|like|by)\W+(?:the artist\W+)?(.+?)(?:\W+radio)?|"
+              # "make a radio Bassnectar", "make a Bassnectar radio"
+              r"(?:start|make|create)\W+(?:(?:me|us)\W+)?(?:(?:a|the)\W+)?(?:radio\W+(.+?)(?:\W+radio)?|(.+?)\W+radio)|"
+              + SIMILAR + r"\W+(.+)"),
+    # "play some songs by Bassnectar", "the artist Bassnectar"
+    ('radio', r"(?:(?:play|start|put on|make|create)\W+)?(?:(?:me|us)\W+)?(?:(?:some|more|the)\W+)*(?:songs|music|stuff) (?:by|from)\W+(.+)|"
+              r"(?:(?:play|start|put on|make|create)\W+)?(?:(?:a|an|the)\W+)?artist(?:\W+radio)?(?:\W+(?:for|of|from))?\W+(.+)"),
+    ('playnext', r"(?:play|queue|add|put)\W+(.+?)\W+(?:next|after this)(?:\W+please)?"),
+    ('random', r"play\W+(?:(?:something|anything|a)\W+)?random(?:\W+(?:song|one|music))?"),
+    ('play', r"(?:play|put on)\W+(.+)"),
+    ('help', r"help.*"),
+)]
+
+NUMBERS = {word: n for n, words in enumerate((
+    'one first', 'two second to too', 'three third', 'four fourth for', 'five fifth', 'six sixth', 'seven seventh',
+    'eight eighth ate', 'nine ninth', 'ten tenth'), 1) for word in words.split()}
+
+def after_name(text):
+    """What was said after "Don'Ju", or None if the bot wasn't addressed."""
+    match = WAKE.match(text.replace('’', "'"))
+    return match[1].strip(' .,!?') if match else None
+
+def parse_command(text):
+    """(command, argument) if the text is addressed to the bot, else None.
+
+    The command is 'unknown' when the bot was addressed but not understood.
+    """
+    said = after_name(text)
+    if said is None:
+        return None
+    for name, rule in RULES:
+        if found := rule.fullmatch(said):
+            argument = next((group for group in found.groups() if group), '')
+            if name == 'skip' and re.search(r'queue|cue', said, re.IGNORECASE):
+                argument = 'all'
+            if name == 'repeat':
+                argument = repeat_mode(said)
+            # "play some reggae" is a radio too
+            if name in ('play', 'radio') and (genre := find_genre(argument)):
+                return 'radio', genre
+            return name, argument
+    return 'unknown', said
+
+def words(text):
+    return re.findall(r"\w+", text.lower())
+
+def skip_count(said):
+    """What to skip: a number of songs (1 if they didn't say), 'all', or 'playlist' for the rest of a playlist or radio."""
+    said = said.strip().lower()
+    if said in ('playlist', 'radio'):
+        return 'playlist'
+    if said in ('all', 'everything'):
+        return 'all'
+    return max(int(said) if said.isdecimal() else COUNTS.get(said, 1), 1)
+
+def amount(word):
+    if word.isdecimal():
+        return int(word)
+    return 1 if word in ('a', 'an') else {**COUNTS, **TENS}.get(word, 0)
+
+def repeat_mode(said):
+    """What a voice command wants repeated: 'song', 'queue' or 'off'."""
+    if re.search(r"stop|quit|no\b|don't|off|cancel|unloop", said, re.IGNORECASE):
+        return 'off'
+    return 'queue' if re.search(r"queue|cue|playlist|radio|everything|all", said, re.IGNORECASE) else 'song'
+
+def new_volume(said, now):
+    """The volume "up", "half" or "80" means, from 0 to 200. 100 is the usual one."""
+    said = str(said).lower()
+    steps = {'up': 25, 'louder': 25, 'down': -25, 'quieter': -25, 'softer': -25}
+    named = {'max': 200, 'full': 200, 'half': 50, 'mute': 0, 'unmute': 100}
+    wanted = now + steps[said] if said in steps else named[said] if said in named else amount(said)
+    return min(max(wanted, 0), 200)
+
+def seek_target(said, position):
+    """Where in the song "1:30", "+30" or "back twenty seconds" means, in seconds. None if it's no time."""
+    said = said.strip().lower()
+    if clock := re.search(r"(\d+):(\d\d)", said):
+        seconds = int(clock[1]) * 60 + int(clock[2])
+    elif parts := re.findall(r"(\w+)\W+(min|sec)", said):
+        seconds = sum(amount(number) * (60 if unit == 'min' else 1) for number, unit in parts)
+    elif plain := re.fullmatch(r"[+-]?\s*(\d+)\s*s?", said):
+        seconds = int(plain[1])
+    else:
+        return None
+    if said.startswith('-') or re.search(r"\b(?:back|backwards?|rewind)\b", said):
+        return max(position - seconds, 0)
+    if said.startswith('+') or re.search(r"\b(?:forwards?|ahead)\b|^skip\b(?!.*\bto\b)", said):
+        return position + seconds
+    return seconds
+
+def pick_item(titles, said):
+    """Which of the queue's titles someone means: its number, or part of its name. None if unclear."""
+    spoken = [word for word in words(said) if word not in ('the', 'number', 'song', 'item', 'please')]
+    if not spoken or not titles:
+        return None
+    if spoken == ['last'] or spoken == ['last', 'one']:
+        return len(titles) - 1
+    if len(spoken) == 1 or (len(spoken) == 2 and spoken[1] == 'one'):
+        number = int(spoken[0]) if spoken[0].isdecimal() else NUMBERS.get(spoken[0])
+        if number:
+            return number - 1 if number <= len(titles) else None
+        # How /playlist and /radio groups are marked
+        mark = {'radio': '📻', 'playlist': '📃'}.get(spoken[0])
+        if mark:
+            return next((i for i, title in enumerate(titles) if title.startswith(mark)), None)
+
+    def score(title):
+        in_title = words(title)
+        return sum(bool(difflib.get_close_matches(word, in_title, 1, 0.75)) for word in spoken) / len(spoken)
+
+    best = max(range(len(titles)), key=lambda i: score(titles[i]))
+    return best if score(titles[best]) >= 0.6 else None

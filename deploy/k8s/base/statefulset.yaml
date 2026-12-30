@@ -77,6 +77,9 @@ spec:
                   name: song-store
                   key: secret-access-key
                   optional: true
+            # Voice control. Its speech model needs about 500 MB of the memory limit.
+            - name: VOICE_TRIAL
+              value: "1"
           # The bot touches this file every 5s while its event loop is healthy
           readinessProbe:
             exec:
@@ -106,7 +109,7 @@ spec:
             # which runs in short bursts
             limits:
               # Python plus up to two yt-dlp Node.js solvers (see ytdl_slots)
-              memory: 1Gi
+              memory: 1536Mi
       volumes:
         - name: tmp
           emptyDir:

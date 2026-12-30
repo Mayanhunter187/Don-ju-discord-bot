@@ -7,12 +7,21 @@ downloaded once and cached on disk, and the queue survives restarts.
 
 | Command | What it does |
 |---|---|
-| `/play <url or search>` | Play a URL, or pick from the top five search results. A playlist URL adds its first 25 songs. `random` plays a cached song. |
-| `/radio <url or search>` | Play a song and up to 24 similar ones, from the Mix YouTube makes for it. |
+| `/play <url or search>` | Play a URL, or pick from the top five search results. A playlist URL adds its first 100 songs. `random` plays a cached song. |
+| `/radio <genre, artist, song or url>` | A genre (`genres.py`) plays a different mix of its songs each time. An artist's name plays their songs mixed with similar artists'. A song plays with up to 24 similar ones. All come from the Mixes YouTube makes. |
 | `/playing` | Show the current song and its progress |
-| `/skip` | Skip to the next song |
+| `/playlist <name or url>` | Play a playlist, up to 100 songs. A name is searched on YouTube. |
+| `/skip [count]` | Skip to the next song. A number skips several, `playlist` the rest of the playlist or radio, `all` everything. |
+| `/pause`, `/resume` | Pause the song, and carry on |
+| `/back`, `/replay` | Go back to the previous song, or start this one over |
+| `/seek <time>` | Move to a time (`1:30`), or by seconds (`+30`, `-30`) |
+| `/volume <0-200>` | Set how loud it is. 100 is normal. |
+| `/repeat [song, queue or off]` | Repeat the song or the whole queue |
 | `/stop` | Stop playback and clear the queue |
+| `/undo` | Bring back what was last skipped, stopped, cleared or removed, or the queue from when the bot left |
 | `/queue` | Show the queue |
+| `/jump <item>` | Play something from the queue now, and keep the rest |
+| `/shuffle`, `/clear` | Mix up the queue, or empty it but let the song finish |
 | `/remove <item>` | Remove a song from the queue. A playlist or radio counts as one item; if one of its songs is playing, that is skipped too. |
 | `/cache` | Show cache size and the largest cached songs |
 | `/sync` | Clear guild-specific commands (admin only) |
@@ -20,6 +29,21 @@ downloaded once and cached on disk, and the queue survives restarts.
 
 Songs longer than 10 minutes are refused. Playlists have to be public or unlisted;
 a link to a song inside a playlist (`watch?v=...&list=...`) plays just that song.
+
+What's playing is one message, the player card, with buttons for most of the above.
+It updates itself and moves down when a new song starts.
+
+The bot leaves the voice channel after 5 minutes with nothing playing, or with nobody
+there even if something is.
+
+### Voice control
+
+With `VOICE_TRIAL=1`, saying "Don'Ju" and a command does the same as typing it; "Don'Ju,
+help" lists what it knows (`phrases.py`). It listens to everyone in its voice channel
+whenever it's in one, and tells people before it does. "Don'Ju, stop listening" or
+`/listen` turns that off until someone turns it on again, and "stop listening to me" or
+`/listen just me` leaves one person out for good. Speech is recognized in the pod
+(`speech.py`), and audio is never saved. Leaving the channel is not something it does by voice.
 
 ## How it runs
 
@@ -135,3 +159,26 @@ pytest
 
 `cookies.txt` is a Netscape-format cookie export from a logged-in YouTube
 session.
+
+## Voice control
+
+`/listen` turns voice control on for everyone in the bot's voice channel: they say "Don'Ju, skip",
+"Don'Ju, play" and a song, "Don'Ju, help" and so on, and it does what the slash
+command does. On for the test bot only (`VOICE_TRIAL=1`). People who join later are told
+first, and anyone can opt out ("Don'Ju, stop listening" or `/listen just me`); their
+audio isn't decrypted (`hearing.py`). Speech becomes text in the pod
+(`speech.py`, faster-whisper `tiny.en`) and `phrases.py` works out the command. What
+they say to the bot is posted in the channel; audio is never saved, and what was said
+is never logged.
+
+## Icons
+
+`assets/icons` holds the bot's own icons. `style.py` uploads them to the bot's
+Discord application as emojis on startup, and falls back to plain emojis.
+The `.gif` ones are animated, for while people wait.
+
+## Song details
+
+A song's card shows its artist, album, views, likes and so on from yt-dlp's
+`info.json`, so the numbers are from when the song was downloaded. How often it was
+played is counted by `stats.py`, over both bots.

@@ -19,6 +19,14 @@ WORKDIR /app
 COPY requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
+# The voice command trial: speech to text, with its model baked in because the
+# root filesystem is read-only
+COPY requirements-voice.txt /app/requirements-voice.txt
+RUN pip install --no-cache-dir -r requirements-voice.txt \
+    && python -c "from faster_whisper import download_model; download_model('tiny.en', output_dir='/opt/whisper', revision='0d3d19a32d3338f10357c0889762bd8d64bbdeba')" \
+    && rm -rf /root/.cache \
+    && chmod -R a+rX /opt/whisper
+
 COPY . /app
 
 ENV PYTHONDONTWRITEBYTECODE=1 \

@@ -11,6 +11,7 @@ the store being up.
 """
 import asyncio
 import contextlib
+import json
 import logging
 import os
 import tempfile
@@ -114,9 +115,7 @@ class SongStore:
 
     def _evict(self):
         """Delete the least recently played songs until the store fits max_bytes."""
-        objects = []
-        for page in self.client.get_paginator('list_objects_v2').paginate(Bucket=self.bucket):
-            objects.extend(page.get('Contents', []))
+        objects = self._list()
         sizes = {o['Key']: o['Size'] for o in objects}
         total = sum(sizes.values())
         audio = sorted((o for o in objects if not o['Key'].endswith('.json')), key=lambda o: o['LastModified'])
@@ -129,6 +128,31 @@ class SongStore:
                     total -= sizes.pop(key)
             log.info(f"Evicted {song['Key']} from the song store")
             metrics.SONG_STORE.labels('evict', 'ok').inc()
+
+    def _read_json(self, key):
+        """(True, contents), with None for an object that isn't there."""
+        try:
+            return True, json.loads(self.client.get_object(Bucket=self.bucket, Key=key)['Body'].read())
+        except ClientError as e:
+            if _missing(e):
+                return True, None
+            raise
+
+    def _write_json(self, key, data):
+        self.client.put_object(Bucket=self.bucket, Key=key, Body=json.dumps(data).encode())
+        return True
+
+    def _list(self):
+        pages = self.client.get_paginator('list_objects_v2').paginate(Bucket=self.bucket)
+        return [o for page in pages for o in page.get('Contents', [])]
+
+    def _read_all_json(self, prefix):
+        keys = [o['Key'] for o in self._list() if o['Key'].startswith(prefix)]
+        return {key: self._read_json(key)[1] or {} for key in keys}
+
+    def _usage(self):
+        songs = [o for o in self._list() if not o['Key'].endswith('.json')]
+        return len(songs), sum(o['Size'] for o in songs)
 
     async def _call(self, op, func, *args):
         try:
@@ -153,6 +177,20 @@ class SongStore:
         """True if the store has the song saved at path."""
         found = await self._call('exists', self._exists, os.path.basename(path))
         return bool(found)
+
+    async def usage(self):
+        """(songs, bytes) in the store, or None if it can't be reached."""
+        return await self._call('usage', self._usage)
+
+    async def read_json(self, key):
+        """(True, contents or None if there's no such object), or (False, None) if the store can't be reached."""
+        return await self._call('stats', self._read_json, key) or (False, None)
+
+    async def read_all_json(self, prefix):
+        return await self._call('stats', self._read_all_json, prefix) or {}
+
+    async def write_json(self, key, data):
+        return bool(await self._call('stats', self._write_json, key, data))
 
     def upload_later(self, path):
         """Share a fresh download with the other replicas and bot, in the background."""
