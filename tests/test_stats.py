@@ -68,6 +68,24 @@ async def test_the_count_survives_restarts_and_outages():
     await second.save()
     assert store.objects['stats-1.json']['played'] == 3
 
+async def test_plays_per_song_over_both_bots():
+    store = Store()
+    main, test = Stats(bot(1, []), store), Stats(bot(2, []), store)
+    main.song_started('a')
+    main.song_started('a')
+    main.song_started('b')
+    test.song_started('a')
+    assert test.plays('a') == 1
+    await main.save()
+    await test.save()
+    await test.save()  # nothing is counted twice
+    test.song_started('a')
+    assert (test.plays('a'), test.plays('b'), test.plays('c')) == (4, 1, 0)
+    await test.save()
+    again = Stats(bot(2, []), store)
+    await again.save()
+    assert again.plays('a') == 4
+
 async def test_stats_card(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     (tmp_path / 'songs').mkdir()

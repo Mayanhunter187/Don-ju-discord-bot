@@ -56,10 +56,10 @@ PLAYLIST_MAX_SONGS = 25
 # Fields of a song's info dict kept in the saved queue. The full dict is
 # hundreds of KB, too big for the ConfigMap the queue is saved to.
 STATE_SONG_KEYS = ('id', 'ext', 'title', 'webpage_url', 'duration', 'thumbnail',
-                   'uploader', 'requested_by', '_resume_position', 'group', 'group_name')
+                   'uploader', 'requested_by', 'by_voice', '_resume_position', 'group', 'group_name')
 
 # Set by the bot when a song is queued, so a lookup must not overwrite them
-QUEUE_KEYS = ('requested_by', '_resume_position', 'group', 'group_name')
+QUEUE_KEYS = ('requested_by', 'by_voice', '_resume_position', 'group', 'group_name')
 
 FLAVOR_TEXTS = {
     "download": [
@@ -77,7 +77,7 @@ FLAVOR_TEXTS = {
 }
 
 def flavor(kind, title):
-    return f"{icon('music')} {random.choice(FLAVOR_TEXTS[kind]).format(query=title)}"
+    return f"{icon('loading')} {random.choice(FLAVOR_TEXTS[kind]).format(query=title)}"
 
 def trim_song(song):
     return {k: song[k] for k in STATE_SONG_KEYS if k in song}
@@ -91,6 +91,14 @@ def fmt_duration(seconds):
     if seconds is None:
         return "?"
     return f"{int(seconds // 60)}:{int(seconds % 60):02d}"
+
+def fmt_count(number):
+    """950, 29.2K, 3.8M"""
+    for unit in ('', 'K', 'M'):
+        if number < (1000 if not unit else 999.95):
+            return f"{number:.1f}".removesuffix('.0') + unit
+        number /= 1000
+    return f"{number:.1f}".removesuffix('.0') + 'B'
 
 def fmt_size(size):
     return f"{size / 1024**3:.2f} GB" if size >= 1024**3 else f"{size / 1024**2:.1f} MB"
@@ -222,6 +230,44 @@ def read_info(video_id):
             return json.load(f)
     except (OSError, ValueError):
         return None
+
+def song_facts(song):
+    """What YouTube says about a song. A queue restored after a restart doesn't keep it, the song's info.json does."""
+    return song if song.get('view_count') is not None else read_info(song.get('id')) or song
+
+def artist_line(song):
+    """Artist and album, or the channel it's on."""
+    facts = song_facts(song)
+    artist = ', '.join((facts.get('artists') or [])[:3]) or facts.get('artist') or facts.get('channel') or facts.get('uploader')
+    if not artist:
+        return None
+    line = discord.utils.escape_markdown(shorten(artist.removesuffix(' - Topic'), 100))
+    if facts.get('album'):
+        line += f"  •  *{discord.utils.escape_markdown(shorten(facts['album'], 100))}*"
+    return line
+
+def queued_by(song):
+    """Who asked for a song, and whether they said it or typed it."""
+    if not song.get('requested_by'):
+        return None
+    name = discord.utils.escape_markdown(song['requested_by'])
+    return f"{icon('mic')} Queued by **{name}** with their voice" if song.get('by_voice') else f"Queued by **{name}**"
+
+def add_song_stats(embed, song, plays):
+    """Views, likes and so on, three to a row. What YouTube doesn't say is left out."""
+    facts = song_facts(song)
+    for name, key in (('Views', 'view_count'), ('Likes', 'like_count'), ('Comments', 'comment_count'),
+                      ('Subscribers', 'channel_follower_count')):
+        if facts.get(key) is not None:
+            embed.add_field(name=name, value=fmt_count(facts[key]))
+    uploaded = str(facts.get('upload_date') or '')
+    if facts.get('release_year'):
+        embed.add_field(name='Released', value=str(facts['release_year']))
+    elif re.fullmatch(r'\d{8}', uploaded):
+        embed.add_field(name='Uploaded', value=f"{uploaded[:4]}-{uploaded[4:6]}-{uploaded[6:]}")
+    if plays:
+        embed.add_field(name="Played by Don'Ju", value=f"{plays} time{'s' if plays != 1 else ''}")
+    return embed
 
 async def _run_youtube(call, *args):
     """Run one of youtube.py's calls in its own process.
@@ -381,7 +427,7 @@ class MusicPlayer:
                 self.guild.voice_client.play(source, after=after_callback)
                 metrics.SONGS_PLAYED.labels(source.origin).inc()
                 if not start_at:  # not one picked up after a restart
-                    self.bot.get_cog("Music").stats.song_started()
+                    self.bot.get_cog("Music").stats.song_started(song.get('id'))
 
                 # Set bot status to "Listening to [Song Name]"
                 await self.bot.change_presence(activity=discord.Activity(type=discord.ActivityType.listening, name=source.title))
@@ -390,11 +436,12 @@ class MusicPlayer:
                 resume_position = song.get('_resume_position', 0)
                 resumed = self.resumed_from_state and resume_position > 0
                 embed = card('play', "Now playing", f"**{link(source.title, source.webpage_url)}**",
+                             artist_line(song), queued_by(song),
                              meta(fmt_duration(source.duration) if source.duration else None,
                                   "From the cache" if source.is_cached else "New download",
-                                  source.requested_by and f"Requested by {source.requested_by}",
                                   resumed and f"Picked up at {fmt_duration(resume_position)}"),
                              image=source.thumbnail)
+                add_song_stats(embed, song, self.bot.get_cog("Music").stats.plays(song.get('id')))
                 self.resumed_from_state = False
 
                 if not self.quiet_start:
@@ -776,7 +823,7 @@ class Music(commands.Cog):
         if is_cache_hit:
             initial_msg = flavor('cache', data.get('title', query))
         else:
-            initial_msg = f"{icon('search')} **Looking that up...**"
+            initial_msg = f"{icon('searching')} **Looking that up...**"
 
         # Works for both deferred commands and button clicks
         try:
@@ -800,7 +847,8 @@ class Music(commands.Cog):
         try:
             check_length(data)
             player = self.get_player(interaction)
-            data['requested_by'] = interaction.user.name
+            data['requested_by'] = interaction.user.display_name
+            data['by_voice'] = getattr(interaction, 'by_voice', False)
 
             # Check if this will play immediately or be queued
             vc = interaction.guild.voice_client
@@ -814,10 +862,12 @@ class Music(commands.Cog):
                     self.bot.loop.create_task(self.prefetch(data))
 
                 embed = card('added', "Added to the queue", f"**{link(data['title'], data['webpage_url'])}**",
+                             artist_line(data), queued_by(data),
+                             meta(data.get('view_count') is not None and f"{fmt_count(data['view_count'])} views",
+                                  data.get('like_count') is not None and f"{fmt_count(data['like_count'])} likes"),
                              meta(fmt_duration(data['duration']) if data.get('duration') else None,
                                   f"#{player.queue.qsize()} in the queue",
-                                  "Cached" if is_cache_hit else "Downloading",
-                                  f"Requested by {interaction.user.mention}"),
+                                  "Cached" if is_cache_hit else "Downloading"),
                              thumbnail=data.get('thumbnail'))
                 await interaction.channel.send(embed=embed)
 
@@ -837,7 +887,7 @@ class Music(commands.Cog):
 
     async def queue_playlist(self, interaction: discord.Interaction, url: str):
         """Add a playlist's songs to the guild's queue."""
-        await interaction.edit_original_response(content=f"{icon('playlist')} **Reading the playlist...**", view=None, embed=None)
+        await interaction.edit_original_response(content=f"{icon('loading')} **Reading the playlist...**", view=None, embed=None)
         try:
             data = await playlist_info(url)
         except Exception as e:
@@ -859,7 +909,7 @@ class Music(commands.Cog):
 
     async def queue_radio(self, interaction: discord.Interaction, search: str, include_song=True):
         """Queue a song and similar ones, from the Mix YouTube makes for it."""
-        await interaction.edit_original_response(content=f"{icon('radio')} **Tuning the radio...**", view=None, embed=None)
+        await interaction.edit_original_response(content=f"{icon('tuning')} **Tuning the radio...**", view=None, embed=None)
         try:
             if search.startswith(('http://', 'https://')):
                 video_id = youtube_video_id(search)
@@ -898,15 +948,15 @@ class Music(commands.Cog):
         was_empty = player.queue.empty()
         group = uuid.uuid4().hex[:8]
         for song in songs:
-            song.update(requested_by=interaction.user.name, group=group, group_name=shorten(name, 80))
+            song.update(requested_by=interaction.user.display_name, by_voice=getattr(interaction, 'by_voice', False), group=group, group_name=shorten(name, 80))
             player.queue.put_nowait(song)
         # A song already playing has nothing after it to prefetch until now
         if player.current and was_empty:
             self.prefetch_next(player)
 
         added = f"{len(songs)} of {total}" if total and total > len(songs) else str(len(songs))
-        embed = card(kind, title, description,
-                     meta(f"{added} songs added", f"Requested by {interaction.user.mention}"),
+        embed = card(kind, title, description, queued_by(songs[0]),
+                     meta(f"{added} songs added"),
                      meta(len(songs) == PLAYLIST_MAX_SONGS and f"Up to {PLAYLIST_MAX_SONGS} songs at a time",
                           skipped and f"Skipped {skipped} unavailable or over {MAX_SONG_SECONDS // 60} minutes"))
         await interaction.channel.send(embed=embed)
@@ -944,7 +994,7 @@ class Music(commands.Cog):
             await self.queue_song(interaction, search)
             return
 
-        embed = card('search', "Searching YouTube", f"**{search}**")
+        embed = card('searching', "Searching YouTube", f"**{search}**")
         scan_msg = await interaction.followup.send(embed=embed)
 
         try:
@@ -980,7 +1030,7 @@ class Music(commands.Cog):
 
     async def play_first(self, interaction, search):
         """Queue the best match for a search, without asking which one (voice control)."""
-        await interaction.edit_original_response(content=f"{icon('search')} **Looking for** {shorten(search, 200)}")
+        await interaction.edit_original_response(content=f"{icon('searching')} **Looking for** {shorten(search, 200)}")
         try:
             data = await extract_info(f"ytsearch5:{search}", download=False, process=False)
         except Exception as e:
@@ -1011,7 +1061,7 @@ class Music(commands.Cog):
             if not interaction.user.voice:
                 await interaction.followup.send(err("You need to be in a voice channel to play music!"))
                 return False
-            connecting_embed = card('music', f"Joining {interaction.user.voice.channel.name}")
+            connecting_embed = card('loading', f"Joining {interaction.user.voice.channel.name}")
             await interaction.followup.send(embed=connecting_embed, ephemeral=True)
             try:
                 await interaction.user.voice.channel.connect()
@@ -1210,10 +1260,11 @@ class Music(commands.Cog):
             position = int(time.time() - player.playback_start_time) if player.playback_start_time else 0
             bar = (f"{progress_bar(position, source.duration)}\n"
                    f"`{fmt_duration(position)} / {fmt_duration(source.duration)}`")
-        embed = card('play', "Now playing", f"**{link(source.title, source.webpage_url)}**", bar,
-                     meta("From the cache" if source.is_cached else "New download",
-                          source.requested_by and f"Requested by {source.requested_by}"),
+        embed = card('play', "Now playing", f"**{link(source.title, source.webpage_url)}**",
+                     artist_line(source.data), queued_by(source.data), bar,
+                     meta("From the cache" if source.is_cached else "New download"),
                      image=source.thumbnail)
+        add_song_stats(embed, source.data, self.stats.plays(source.data.get('id')))
         await interaction.response.send_message(embed=embed)
 
 async def setup(bot):

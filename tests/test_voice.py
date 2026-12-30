@@ -233,6 +233,7 @@ def room():
                               is_cached=True, data=song('now'))
     cog.players = {9: SimpleNamespace(current=current, queue=queue, playback_start_time=None)}
     cog.listeners = {}
+    cog.stats = SimpleNamespace(plays=lambda song_id: 2)
     cog.save_state = lambda: None
     cog.prefetch_next = lambda player: None
     bot = SimpleNamespace(get_cog=lambda name: cog)
@@ -286,6 +287,16 @@ async def test_play_queues_the_first_playable_match(room, monkeypatch):
     await say(room, "Don'Ju, play Mona June")
     assert asked == ['ytsearch5:Mona June', 'https://www.youtube.com/watch?v=good']
     assert room.channel.messages[0].deleted
+
+async def test_voice_shows_who_queued_a_song(room, monkeypatch):
+    async def playlist_info(url):
+        return {'title': 'Mix', 'entries': [song('dQw4w9WgXcQ', duration=60), song('b', duration=60)]}
+
+    monkeypatch.setattr(music, 'playlist_info', playlist_info)
+    room.music.players[9].current.webpage_url = 'https://youtu.be/dQw4w9WgXcQ'
+    said = await say(room, "Don'Ju, radio")
+    assert 'Radio added' in said and 'Queued by **Me** with their voice' in said
+    assert room.music.players[9].queue._queue[-1]['by_voice'] is True
 
 async def test_play_without_results_says_so_and_cleans_up(room, monkeypatch):
     async def extract_info(query, **kwargs):
@@ -451,7 +462,7 @@ def test_only_loads_when_turned_on(monkeypatch):
     assert len(added) == 1
 
 def test_every_icon_has_a_picture():
-    assert {path.stem for path in style.ICONS.glob('*.png')} == set(style.LOOK)
+    assert sorted(path.stem for path in style.ICONS.iterdir()) == sorted(style.LOOK)
 
 async def test_icons_are_uploaded_once(monkeypatch):
     monkeypatch.setattr(style, 'uploaded', {})

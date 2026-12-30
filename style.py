@@ -22,12 +22,18 @@ LOOK = {
     'added': ('➕', TEAL), 'done': ('✅', TEAL), 'radio': ('📻', TEAL), 'playlist': ('📃', TEAL),
     'queue': ('📜', BLUE), 'search': ('🔍', BLUE), 'cache': ('💾', BLUE), 'help': ('❔', BLUE),
     'skip': ('⏭️', AMBER), 'remove': ('🗑️', AMBER), 'stop': ('⏹️', RED), 'error': ('❌', RED), 'mic_off': ('🔇', GREY),
+    # Animated, for while people wait
+    'searching': ('🔍', BLUE), 'tuning': ('📻', TEAL), 'loading': ('🎶', VIOLET),
     'bar_start': ('▬', None), 'bar_full': ('▬', None), 'bar_knob': ('🔘', None),
     'bar_empty': ('▬', None), 'bar_end': ('▬', None),
 }
 BAR_LENGTH = 12
 
 uploaded = {}  # icon -> the emoji as text, <:name:id>
+
+def picture(name):
+    animated = ICONS / f'{name}.gif'
+    return animated if animated.exists() else ICONS / f'{name}.png'
 
 def icon(name):
     return uploaded.get(name) or LOOK[name][0]
@@ -71,7 +77,7 @@ async def load_icons(client):
         existing = {emoji.name: emoji for emoji in await client.fetch_application_emojis()}
         added = 0
         for name in LOOK:
-            image = (ICONS / f'{name}.png').read_bytes()
+            image = picture(name).read_bytes()
             # Named after its content, so a redrawn icon is uploaded as a new one
             emoji_name = f'dj_{name}_{hashlib.sha256(image).hexdigest()[:6]}'
             emoji = existing.get(emoji_name)

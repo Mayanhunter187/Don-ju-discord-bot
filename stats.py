@@ -1,12 +1,13 @@
 """Totals across every server, and across both bots.
 
 Each bot keeps a small stats-<bot id>.json in the song store they share: songs
-played since it started counting, the most listeners at once, and who's
+played since it started counting (in all and per song), the most listeners at once, and who's
 listening now (numbers only). The /stats card adds them up.
 """
 import asyncio
 import logging
 import time
+from collections import Counter
 
 log = logging.getLogger(__name__)
 
@@ -22,9 +23,17 @@ class Stats:
         self.saved = {'played': 0, 'most': 0, 'since': time.time()}
         self.played = 0  # since the last save
         self.most = 0
+        self.songs = Counter()  # song id -> plays since the last save
+        self.other_songs = Counter()  # the other bot's, as of the last save
 
-    def song_started(self):
+    def song_started(self, song_id=None):
         self.played += 1
+        if song_id:
+            self.songs[song_id] += 1
+
+    def plays(self, song_id):
+        """How often a song was played, by both bots."""
+        return self.saved.get('songs', {}).get(song_id, 0) + self.songs[song_id] + self.other_songs[song_id]
 
     def channels(self):
         """Voice channels the bot is in, and how many people are in each."""
@@ -40,6 +49,7 @@ class Stats:
             'played': self.saved['played'] + self.played,
             'most': max(self.saved['most'], self.most),
             'since': self.saved['since'],
+            'songs': dict(Counter(self.saved.get('songs', {})) + self.songs),
             'channels': self.channels(),
             'servers': [str(guild.id) for guild in self.bot.guilds],
             'at': time.time(),
@@ -59,11 +69,17 @@ class Stats:
                 return  # the store is down; try again later
             self.saved.update(saved or {})
             self.loaded = True
-        counted = self.played
+        counted, counted_songs = self.played, Counter(self.songs)
         data = self.current()
         if await self.store.write_json(self.key, data):
-            self.saved.update(played=data['played'], most=data['most'])
+            self.saved.update(played=data['played'], most=data['most'], songs=data['songs'])
             self.played -= counted
+            self.songs -= counted_songs
+        others = Counter()
+        for key, other in (await self.store.read_all_json(PREFIX)).items():
+            if key != self.key:
+                others.update(other.get('songs', {}))
+        self.other_songs = others
 
     async def run(self):
         while True:

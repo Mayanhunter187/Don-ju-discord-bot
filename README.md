@@ -150,3 +150,10 @@ is never logged.
 
 `assets/icons` holds the bot's own icons. `style.py` uploads them to the bot's
 Discord application as emojis on startup, and falls back to plain emojis.
+The `.gif` ones are animated, for while people wait.
+
+## Song details
+
+A song's card shows its artist, album, views, likes and so on from yt-dlp's
+`info.json`, so the numbers are from when the song was downloaded. How often it was
+played is counted by `stats.py`, over both bots.

@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import types
 import weakref
@@ -204,7 +205,7 @@ async def test_a_too_long_song_is_not_downloaded(songs, monkeypatch):
 class FakeInteraction:
     def __init__(self):
         self.guild = types.SimpleNamespace(id=1)
-        self.user = types.SimpleNamespace(name='me', mention='@me')
+        self.user = types.SimpleNamespace(name='me', display_name='me', mention='@me')
         self.channel = types.SimpleNamespace(send=self.send)
         self.sent = []
         self.status = None
@@ -459,6 +460,31 @@ async def test_join_says_when_the_voice_server_cannot_be_reached():
         guild=SimpleNamespace(voice_client=None), user=SimpleNamespace(voice=SimpleNamespace(channel=channel)))
     assert await music_cog.join(interaction) is False
     assert "couldn't connect" in sent[-1]
+
+
+@pytest.mark.parametrize('number, text', [
+    (0, '0'), (950, '950'), (1000, '1K'), (29188, '29.2K'), (999_960, '1M'), (3_814_978, '3.8M'), (2_500_000_000, '2.5B'),
+])
+def test_fmt_count(number, text):
+    assert music.fmt_count(number) == text
+
+
+def test_song_stats_on_a_card(songs):
+    facts = {'id': 'a', 'view_count': 3_814_978, 'like_count': 29188, 'comment_count': 0, 'upload_date': '20190920',
+             'channel': 'The Movement - Topic', 'by_voice': True}
+    embed = music.add_song_stats(music.card('play', 'x'), facts, 1)
+    assert [(f.name, f.value) for f in embed.fields] == [
+        ('Views', '3.8M'), ('Likes', '29.2K'), ('Comments', '0'), ('Uploaded', '2019-09-20'), ("Played by Don'Ju", '1 time')]
+    assert music.artist_line(facts) == 'The Movement'
+    # After a restart only the song's info.json has them, and it can't say who queued it
+    (songs / 'a.info.json').write_text(json.dumps(facts | {'artists': ['A', 'B'], 'album': 'Set Sail', 'release_year': 2008}))
+    kept = {'id': 'a', 'requested_by': 'Me'}
+    assert 'A, B' in music.artist_line(kept) and 'Set Sail' in music.artist_line(kept)
+    assert ('Released', '2008') in [(f.name, f.value) for f in music.add_song_stats(music.card('play', 'x'), kept, 0).fields]
+    assert 'voice' not in music.queued_by(kept) and 'voice' in music.queued_by(kept | {'by_voice': True})
+    # Nothing known
+    assert music.artist_line({'id': 'b'}) is None and music.queued_by({}) is None
+    assert not music.add_song_stats(music.card('play', 'x'), {'id': 'b'}, 0).fields
 
 
 class FakeStore:

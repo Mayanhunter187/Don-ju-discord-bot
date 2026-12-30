@@ -55,6 +55,7 @@ class VoiceInteraction:
         self.response = SimpleNamespace(defer=self.defer, send_message=self.send)
         self.followup = SimpleNamespace(send=self.send)
         self.status = None
+        self.by_voice = True  # shown on the song's card
 
     async def defer(self, **kwargs):
         pass
