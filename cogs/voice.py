@@ -33,7 +33,7 @@ NO_MENTIONS = discord.AllowedMentions.none()
 GUIDE = (
     "Start with **\"Don'Ju\"**, then:\n"
     "• **play** and a song name, or **play something random**\n"
-    "• **radio** and a song name, or **songs like** and a name\n"
+    "• **radio** and an artist or a song name, or **songs by** an artist\n"
     "• **radio** or **more like this** for songs like the one playing\n"
     "• **skip** or **next**\n"
     "• **stop** (clears the queue, like /stop)\n"

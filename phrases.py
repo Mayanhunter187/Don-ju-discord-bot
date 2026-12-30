@@ -29,12 +29,15 @@ RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
     ('radio', r"(?:(?:play|start|put on|turn on|make|create)\W+)?(?:(?:me|us)\W+)?(?:(?:a|the)\W+)?radio(?:\W+(?:of|for|from|with|like))?" + THIS + "?|"
               + SIMILAR + THIS),
     # Not "play radio ...": that may be a song, like Radio Ga Ga
-    ('radio', r"radio\W+(?:(?:of|for|from|with|like)\W+)?(.+?)(?:\W+radio)?|"
+    ('radio', r"radio\W+(?:(?:of|for|from|with|like|by)\W+)?(?:the artist\W+)?(.+?)(?:\W+radio)?|"
               r"(?:play|start|put on|make|create)\W+(?:(?:me|us)\W+)?(?:(?:a|the)\W+)?"
-              r"radio\W+(?:of|for|from|with|like)\W+(.+?)(?:\W+radio)?|"
+              r"radio\W+(?:of|for|from|with|like|by)\W+(?:the artist\W+)?(.+?)(?:\W+radio)?|"
               # "make a radio Bassnectar", "make a Bassnectar radio"
               r"(?:start|make|create)\W+(?:(?:me|us)\W+)?(?:(?:a|the)\W+)?(?:radio\W+(.+?)(?:\W+radio)?|(.+?)\W+radio)|"
               + SIMILAR + r"\W+(.+)"),
+    # "play some songs by Bassnectar", "the artist Bassnectar"
+    ('radio', r"(?:(?:play|start|put on|make|create)\W+)?(?:(?:me|us)\W+)?(?:(?:some|more|the)\W+)*(?:songs|music|stuff) (?:by|from)\W+(.+)|"
+              r"(?:(?:play|start|put on|make|create)\W+)?(?:(?:a|an|the)\W+)?artist(?:\W+radio)?(?:\W+(?:for|of|from))?\W+(.+)"),
     ('random', r"play\W+(?:(?:something|anything|a)\W+)?random(?:\W+(?:song|one|music))?"),
     ('play', r"(?:play|put on)\W+(.+)"),
     ('help', r"help.*"),

@@ -85,6 +85,8 @@ def playlist(url):
                 playlistend=PLAYLIST_READ_ENTRIES, writeinfojson=False)
     with yt_dlp.YoutubeDL(opts) as ydl:
         data = ydl.sanitize_info(ydl.extract_info(url, download=False))
+        if not data:
+            raise RuntimeError("YouTube sent an empty playlist")
         data['entries'] = [entry for entry in data.get('entries') or [] if entry]
         return data
 

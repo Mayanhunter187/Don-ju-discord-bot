@@ -2,7 +2,9 @@ import discord
 from discord import app_commands, ui
 from discord.ext import commands
 import asyncio
+import itertools
 import contextlib
+import difflib
 import logging
 import yt_dlp
 import os
@@ -13,6 +15,7 @@ import sys
 import time
 import uuid
 import weakref
+from collections import Counter
 from urllib.parse import parse_qs, urlsplit
 
 import metrics
@@ -35,6 +38,10 @@ ytdl = yt_dlp.YoutubeDL(youtube.ytdl_format_options)
 # challenges. Cap how many run at once so overlapping /play requests can't
 # push the pod past its memory limit.
 ytdl_slots = asyncio.Semaphore(2)
+
+# An artist radio starts from this many of their songs, and skips clips shorter than this
+ARTIST_SEEDS = 3
+RADIO_MIN_SECONDS = 60
 
 # A yt-dlp call is given up on after this many seconds
 YTDL_TIMEOUT = 180
@@ -166,6 +173,34 @@ def playlist_songs(entries):
             'duration': duration,
         })
     return songs, skipped
+
+def plain(text):
+    """Letters and digits only, so "bass nectar" is "Bassnectar"."""
+    return re.sub(r'[\W_]+', '', text or '').lower()
+
+def by_artist(entry, artist):
+    return plain((entry.get('channel') or '').removesuffix(' - Topic')) == plain(artist)
+
+def find_artist(search, entries):
+    """The artist a search names, going by whose channel the results are on, or None if it names a song."""
+    channels = Counter((entry.get('channel') or '').removesuffix(' - Topic') for entry in entries)
+    channel, results = channels.most_common(1)[0] if channels else ('', 0)
+    # Close is enough: voice control writes names as they sound
+    alike = difflib.SequenceMatcher(None, plain(search), plain(channel)).ratio()
+    return channel if results >= 2 and alike >= 0.85 else None
+
+def artist_mix(artist, found, mixes):
+    """An artist's songs and similar ones, taking turns, without repeats."""
+    own, similar, seen = [], [], set()
+    # One from each mix in turn, so no single song decides the rest
+    for entry in [*found, *(entry for row in itertools.zip_longest(*mixes) for entry in row if entry)]:
+        title = plain(re.sub(r'[(\[].*?[)\]]', '', entry.get('title') or '')).replace(plain(artist), '') or entry.get('id')
+        if not RADIO_MIN_SECONDS <= (entry.get('duration') or 0) <= MAX_SONG_SECONDS or title in seen or entry['id'] in seen:
+            continue
+        seen.update((title, entry['id']))
+        (own if by_artist(entry, artist) else similar).append(entry)
+    turns = [entry for pair in itertools.zip_longest(own, similar) for entry in pair if entry]
+    return turns
 
 def queue_items(songs):
     """The queue as people see it: a list of lists of songs.
@@ -320,6 +355,17 @@ async def extract_info(url, **kwargs):
 async def playlist_info(url):
     """List a playlist's songs without looking each one up."""
     return await _in_slot('playlist', 'playlist', url)
+
+async def song_mix(video_id):
+    """The Mix YouTube makes for a song."""
+    # RD + a video id is the Mix that starts from that video
+    url = f"https://www.youtube.com/watch?v={video_id}&list=RD{video_id}"
+    try:
+        return await playlist_info(url)
+    except Exception as e:
+        # Now and then YouTube sends nothing; it works the second time
+        log.info(f"Trying a mix again: {e}")
+        return await playlist_info(url)
 
 async def song_info(url):
     """Look a song up without downloading it."""
@@ -917,14 +963,16 @@ class Music(commands.Cog):
                     await interaction.edit_original_response(content=err("That isn't a link to a YouTube song."))
                     return
             else:
-                found = (await extract_info(f"ytsearch1:{search}", download=False, process=False)).get('entries')
+                found = (await extract_info(f"ytsearch10:{search}", download=False, process=False)).get('entries')
                 if not found:
                     await interaction.edit_original_response(content=err(f"Couldn't find anything for: **{shorten(search, 200)}**"))
                     return
+                artist = find_artist(search, found)
+                if artist and await self.queue_artist_radio(interaction, artist, found):
+                    return
                 video_id = found[0]['id']
             url = f"https://www.youtube.com/watch?v={video_id}"
-            # RD + a video id is the Mix that starts from that video
-            data = await playlist_info(f"{url}&list=RD{video_id}")
+            data = await song_mix(video_id)
         except Exception as e:
             log.info(f"Could not make a radio: {e}")
             await interaction.edit_original_response(content=err("Couldn't get similar songs from YouTube. Try again or pick another song."))
@@ -941,6 +989,20 @@ class Music(commands.Cog):
         name = shorten(seed.get('title') or data.get('title') or 'that song', 200)
         await self.queue_songs(interaction, songs, kind='radio', title="Radio added", name=f"📻 {name}",
                                description=f"Songs like **{link(name, url)}**", skipped=skipped)
+
+    async def queue_artist_radio(self, interaction, artist, found):
+        """Queue an artist's songs mixed with similar ones. False if YouTube has too little of them."""
+        own = [entry for entry in found if by_artist(entry, artist)]
+        seeds = [entry['id'] for entry in own if RADIO_MIN_SECONDS <= (entry.get('duration') or 0) <= MAX_SONG_SECONDS]
+        mixes = await asyncio.gather(*(song_mix(video_id) for video_id in seeds[:ARTIST_SEEDS]), return_exceptions=True)
+        mixes = [mix['entries'] for mix in mixes if not isinstance(mix, BaseException)]
+        songs, _ = playlist_songs(artist_mix(artist, own, mixes))
+        if not mixes or len(songs) < 2:
+            return False
+        name = discord.utils.escape_markdown(artist)
+        await self.queue_songs(interaction, songs, kind='radio', title="Artist radio added", name=f"📻 {artist}",
+                               description=f"**{name}** and similar artists", skipped=0)
+        return True
 
     async def queue_songs(self, interaction, songs, *, kind, title, name, description, skipped, total=None):
         """Queue several songs as one group and announce them in one message."""
@@ -1074,8 +1136,8 @@ class Music(commands.Cog):
 
         return True
 
-    @app_commands.command(name="radio", description="Plays a song and similar ones after it")
-    @app_commands.describe(song="A YouTube song URL, or a song name to search for")
+    @app_commands.command(name="radio", description="Plays an artist, or a song, and similar ones after it")
+    @app_commands.describe(song="An artist, a song name, or a YouTube song URL")
     async def radio(self, interaction: discord.Interaction, song: str):
         """Queue a song and similar ones."""
         if not interaction.user.voice:

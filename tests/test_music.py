@@ -278,7 +278,7 @@ async def run_radio(monkeypatch, search, entries):
         return {'title': 'Mix', 'entries': entries}
 
     async def extract_info(query, **kwargs):
-        assert query == 'ytsearch1:some song'
+        assert query == 'ytsearch10:some song'
         return {'entries': [{'id': 'dQw4w9WgXcQ'}]}
 
     monkeypatch.setattr(music, 'playlist_info', playlist_info)
@@ -485,6 +485,44 @@ def test_song_stats_on_a_card(songs):
     # Nothing known
     assert music.artist_line({'id': 'b'}) is None and music.queued_by({}) is None
     assert not music.add_song_stats(music.card('play', 'x'), {'id': 'b'}, 0).fields
+
+
+def result(video_id, channel, title=None, duration=200):
+    return {'id': video_id, 'title': title or f'Song {video_id}', 'duration': duration, 'channel': channel}
+
+
+@pytest.mark.parametrize('search, channels, artist', [
+    ('bass nectar', ['Bassnectar', 'Bassnectar', 'Just EDM'], 'Bassnectar'),
+    ('slightly stupid', ['Slightly Stoopid', 'Surfdog Records', 'Slightly Stoopid - Topic'], 'Slightly Stoopid'),
+    ('Mona June', ['Slightly Stoopid', 'Slightly Stoopid'], None),
+    ('Oxygen', ['Oxygen', 'Dirty Heads', 'Someone'], None),  # one channel of that name isn't enough
+    ('x', [], None), ('x', [None, None], None),
+])
+def test_find_artist(search, channels, artist):
+    assert music.find_artist(search, [{'channel': channel} for channel in channels]) == artist
+
+
+async def test_an_artist_radio_mixes_their_songs_with_similar_ones(monkeypatch):
+    tries = []
+
+    async def extract_info(query, **kwargs):
+        return {'entries': [result('a', 'Bass'), result('album', 'Bass', duration=3000), result('b', 'Bass'), result('x', 'Fan')]}
+
+    async def playlist_info(url):
+        tries.append(url[-1])
+        if tries == ['a']:
+            raise RuntimeError('empty')  # YouTube does this now and then
+        return {'entries': [result('a', 'Bass'), result('s1', 'Other'), result('s2', 'Third'), result('clip', 'Third', duration=20),
+                            result('a2', 'Bass - Topic', 'Bass - Song a (Official Video)')]}
+
+    monkeypatch.setattr(music, 'extract_info', extract_info)
+    monkeypatch.setattr(music, 'playlist_info', playlist_info)
+    music_cog = full_cog()
+    interaction = FakeInteraction()
+    await music_cog.queue_radio(interaction, 'bass')
+    # The two take turns; the album, the clip and the second copy of "Song a" are left out
+    assert [song['id'] for song in music_cog.players[1].queue._queue] == ['a', 's1', 'b', 's2']
+    assert 'Artist radio' in interaction.sent[0].description and 'similar artists' in interaction.sent[0].description
 
 
 class FakeStore:
