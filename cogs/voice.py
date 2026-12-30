@@ -21,7 +21,7 @@ from cogs.music import item_key, item_title, queue_items, shorten
 from hearing import Listener
 from phrases import after_name, parse_command, pick_item
 from speech import Speech
-from style import LOOK, NO_MENTIONS, card, err, icon, panel
+from style import LOOK, NO_MENTIONS, card, err, icon, panel, reply
 
 log = logging.getLogger(__name__)
 
@@ -48,7 +48,7 @@ GUIDE = (
     "• **more like this** for songs like the one playing\n"
     "\n**Radio**\n"
     "• It keeps going. **stop the radio** ends it\n"
-    "• **more** or **less** and an artist or genre\n"
+    "• **more** and an artist or genre, **less** and an artist, or **less of this**\n"
     "\n**Your own playlists**\n"
     "• **make a playlist of** a genre, artists or **what we play most**\n"
     "• **save this as** and a name, then **play the playlist** and that name\n"
@@ -106,8 +106,9 @@ class VoiceInteraction:
         said = discord.utils.escape_markdown(shorten(self.said, 200))
         who = (f"-# {icon('mic')} **{discord.utils.escape_markdown(self.user.display_name)}** used a voice command: "
                f"\"Don'Ju{', ' + said if said else ''}\"")
-        fields = [f"**{field.name}**\n{field.value}" for field in embed.fields]
-        shown = discord.Embed(description='\n'.join(filter(None, [who, embed.description, *fields])), color=embed.color)
+        shown = discord.Embed(description='\n'.join(filter(None, [who, embed.description])), color=embed.color)
+        for field in embed.fields:
+            shown.add_field(name=field.name, value=field.value)
         if embed.thumbnail.url:
             shown.set_thumbnail(url=embed.thumbnail.url)
         return await self.channel.send(view=panel(shown), delete_after=seconds, allowed_mentions=NO_MENTIONS)
@@ -178,8 +179,7 @@ class Voice(commands.Cog):
         prefs = self.music.prefs(guild.id)
         # Opting out works from anywhere, also before the bot is in a channel
         if who == 'just me':
-            return await interaction.response.send_message(
-                embed=self.leave_out(guild, user, user.id not in prefs.off), allowed_mentions=NO_MENTIONS)
+            return await reply(interaction, self.leave_out(guild, user, user.id not in prefs.off))
         vc = guild.voice_client
         if not user.voice or (vc and vc.channel != user.voice.channel):
             return await interaction.response.send_message(err("Join my voice channel first!"), ephemeral=True)
@@ -195,9 +195,9 @@ class Voice(commands.Cog):
         """Turn voice control off, or on again, for everyone. Also the button on the player card."""
         guild = interaction.guild
         if self.music.prefs(guild.id).on:
-            return await interaction.response.send_message(embed=self.turn_off(guild))
+            return await reply(interaction, self.turn_off(guild))
         self.music.prefs(guild.id).on = True
-        await interaction.response.send_message(embed=card('mic', "Voice control is on", "I'm listening for **\"Don'Ju\"** again."))
+        await reply(interaction, card('mic', "Voice control is on", "I'm listening for **\"Don'Ju\"** again."))
         self.open_room(guild, interaction.channel)
         self.changed(guild)
 

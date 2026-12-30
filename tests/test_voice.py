@@ -140,6 +140,7 @@ PCM = b'\x01\x00' * 2 * hearing.FRAME_SAMPLES
     ("Don'Ju, show the playlists.", ('playlists', '')),
     ("Don'Ju, play more stick figure.", ('more', 'stick figure')),
     ("Don'Ju, less Sublime.", ('less', 'Sublime')),
+    ("Don'Ju, play some Rekay.", ('radio', 'Reggae')),
     ("Don'Ju, no more of this.", ('less', 'this')),
     ("Don'Ju, play more than a feeling.", ('play', 'more than a feeling')),
     ("Don'Ju, play No More Tears.", ('play', 'No More Tears')),
@@ -451,7 +452,7 @@ async def test_skip_a_playlist_or_everything(room):
 
 async def test_playing_and_queue(room):
     assert 'Now playing' in await say(room, "Don'Ju, what's playing?")
-    assert room.player.card.text.startswith('### ▶️ Now playing\n**[Now](u)**') and '`0:20 / 1:00`' in room.player.card.text
+    assert room.player.card.text.startswith('### ▶️ Now playing\n**[Song now](u)**') and '`0:20 / 1:00`' in room.player.card.text
     text = await say(room, "Don'Ju, show the queue")
     assert 'Bee (2 songs)' in text and '5 songs' in text
 
@@ -761,7 +762,7 @@ async def test_one_player_card(room):
     room.player.current = SimpleNamespace(data=song('next'), volume=1, title='Next', webpage_url='u', duration=60, thumbnail=None)
     await room.player.show_card()
     second = room.player.card
-    assert second is not first and first.deleted and 'Next' in second.text and room.channel.messages[-1] is second
+    assert second is not first and first.deleted and 'Song next' in second.text and room.channel.messages[-1] is second
     playing, room.player.current = room.player.current, None
     await room.player.show_card()
     assert second.deleted and 'Nothing is playing' in room.player.card.text and len(room.channel.messages) == 2
@@ -933,8 +934,8 @@ def listen(room, monkeypatch):
     monkeypatch.setattr(voice, 'WATCH_SECONDS', 0.05)
     room.replies = []
 
-    async def reply(text=None, *, embed=None, ephemeral=False, **kwargs):
-        room.replies.append((text or embed.description, ephemeral))
+    async def reply(text=None, *, view=None, ephemeral=False, **kwargs):
+        room.replies.append((text or text_of(view), ephemeral))
 
     async def join(interaction):
         room.guild.voice_client = room.vc
@@ -947,7 +948,7 @@ def listen(room, monkeypatch):
     room.vc, room.guild.voice_client = room.guild.voice_client, None
     room.music.join = join
     interaction = SimpleNamespace(user=room.user, guild=room.guild, channel=room.channel, delete_original_response=delete,
-                                  response=SimpleNamespace(send_message=reply))
+                                  response=SimpleNamespace(send_message=reply, is_done=lambda: False))
     return lambda who='everyone': room.voice.listen.callback(room.voice, interaction, who)
 
 async def test_listens_to_everyone_as_soon_as_it_joins(room, ears, listen):

@@ -64,7 +64,7 @@ class Control(ui.Button):
         elif name == 'listen':
             label = 'Stop listening' if listening else 'Start listening'
         elif name == 'undo':
-            label = 'Bring them back'
+            label = 'Bring back'
         # The same id on every card, so cards from before an update keep working
         super().__init__(emoji=icon(picture), label=label, row=row, custom_id=f'don-ju:{name}',
                          disabled=bool(player and needs_song and not player.current))
