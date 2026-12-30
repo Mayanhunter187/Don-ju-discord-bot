@@ -21,6 +21,7 @@ from urllib.parse import parse_qs, urlsplit
 import metrics
 import songstore
 import youtube
+from genres import find_genre
 from stats import Stats
 from style import card, decorate, err, icon, meta, progress_bar
 
@@ -42,6 +43,11 @@ ytdl_slots = asyncio.Semaphore(2)
 # An artist radio starts from this many of their songs, and skips clips shorter than this
 ARTIST_SEEDS = 3
 RADIO_MIN_SECONDS = 60
+# A genre radio starts from this many hour-long mixes of it: what YouTube puts next
+# to those stays in the genre, next to a hit it drifts off to other hits
+GENRE_SEEDS = 4
+GENRE_MIX_SECONDS = 20 * 60
+GENRE_SONGS_PER_CHANNEL = 2
 
 # A yt-dlp call is given up on after this many seconds
 YTDL_TIMEOUT = 180
@@ -64,6 +70,8 @@ PLAYLIST_MAX_SONGS = 25
 # hundreds of KB, too big for the ConfigMap the queue is saved to.
 STATE_SONG_KEYS = ('id', 'ext', 'title', 'webpage_url', 'duration', 'thumbnail',
                    'uploader', 'requested_by', 'by_voice', '_resume_position', 'group', 'group_name')
+
+SKIPPED_SHOWN = 5  # how many titles /skip lists
 
 # Set by the bot when a song is queued, so a lookup must not overwrite them
 QUEUE_KEYS = ('requested_by', 'by_voice', '_resume_position', 'group', 'group_name')
@@ -201,6 +209,25 @@ def artist_mix(artist, found, mixes):
         (own if by_artist(entry, artist) else similar).append(entry)
     turns = [entry for pair in itertools.zip_longest(own, similar) for entry in pair if entry]
     return turns
+
+def genre_mix(mixes):
+    """What the mixes of a genre's songs share first, then the rest at random, few by the same artist."""
+    # A mix with other artists than the rest isn't really of the genre; leave it out
+    artists = [{entry.get('channel') for entry in mix} for mix in mixes]
+    alike = [sum(len(mine & other) for other in artists if other is not mine) for mine in artists]
+    mixes = [mix for mix, score in zip(mixes, alike, strict=True) if score * 2 >= max(alike)]
+    entries = {entry['id']: entry for mix in mixes for entry in mix if entry.get('id')}
+    shared = Counter(entry_id for mix in mixes for entry_id in {entry.get('id') for entry in mix})
+    order = sorted(entries.values(), key=lambda entry: (-shared[entry['id']], random.random()))
+    songs, channels = [], Counter()
+    for entry in order:
+        channel = (entry.get('channel') or entry['id']).removesuffix(' - Topic')
+        if RADIO_MIN_SECONDS <= (entry.get('duration') or 0) <= MAX_SONG_SECONDS and channels[channel] < GENRE_SONGS_PER_CHANNEL:
+            channels[channel] += 1
+            songs.append(entry)
+    songs = songs[:PLAYLIST_MAX_SONGS]
+    random.shuffle(songs)
+    return songs
 
 async def announce(interaction, embed, what):
     """Tell the channel what was queued. Voice control adds it to the card with what was said."""
@@ -974,6 +1001,9 @@ class Music(commands.Cog):
                     await interaction.edit_original_response(content=err("That isn't a link to a YouTube song."))
                     return
             else:
+                genre = find_genre(search)
+                if genre and await self.queue_genre_radio(interaction, genre):
+                    return
                 found = (await extract_info(f"ytsearch10:{search}", download=False, process=False)).get('entries')
                 if not found:
                     await interaction.edit_original_response(content=err(f"Couldn't find anything for: **{shorten(search, 200)}**"))
@@ -1000,6 +1030,20 @@ class Music(commands.Cog):
         name = shorten(seed.get('title') or data.get('title') or 'that song', 200)
         await self.queue_songs(interaction, songs, kind='radio', title="Radio added", name=f"📻 {name}",
                                description=f"Songs like **{link(name, url)}**", skipped=skipped)
+
+    async def queue_genre_radio(self, interaction, genre):
+        """Queue songs of a genre, different ones each time. False if YouTube has too few."""
+        data = await extract_info(f"ytsearch20:best {genre} songs mix", download=False, process=False)
+        seeds = [entry['id'] for entry in data.get('entries') or []
+                 if (entry.get('duration') or 0) >= GENRE_MIX_SECONDS]
+        seeds = random.sample(seeds, min(GENRE_SEEDS, len(seeds)))
+        mixes = await asyncio.gather(*(song_mix(video_id) for video_id in seeds), return_exceptions=True)
+        songs, _ = playlist_songs(genre_mix([mix['entries'] for mix in mixes if not isinstance(mix, BaseException)]))
+        if len(songs) < 5:
+            return False
+        await self.queue_songs(interaction, songs, kind='radio', title=f"{genre} radio added", name=f"📻 {genre}",
+                               description=f"**{genre}** songs, different ones each time", skipped=0)
+        return True
 
     async def queue_artist_radio(self, interaction, artist, found):
         """Queue an artist's songs mixed with similar ones. False if YouTube has too little of them."""
@@ -1147,8 +1191,8 @@ class Music(commands.Cog):
 
         return True
 
-    @app_commands.command(name="radio", description="Plays an artist, or a song, and similar ones after it")
-    @app_commands.describe(song="An artist, a song name, or a YouTube song URL")
+    @app_commands.command(name="radio", description="Plays songs of a genre, an artist, or like a song")
+    @app_commands.describe(song="A genre, an artist, a song name, or a YouTube song URL")
     async def radio(self, interaction: discord.Interaction, song: str):
         """Queue a song and similar ones."""
         if not interaction.user.voice:
@@ -1156,9 +1200,10 @@ class Music(commands.Cog):
         if await self.join(interaction):
             await self.queue_radio(interaction, song)
 
-    @app_commands.command(name="skip", description="Skips the song")
-    async def skip(self, interaction: discord.Interaction):
-        """Skip the song."""
+    @app_commands.command(name="skip", description="Skips the song, or several at once")
+    @app_commands.describe(count="How many songs to skip, counting the one that's playing")
+    async def skip(self, interaction: discord.Interaction, count: app_commands.Range[int, 1] = 1):
+        """Skip the song, and the ones after it if asked."""
         vc = interaction.guild.voice_client
         if not vc or not vc.is_connected():
             return await interaction.response.send_message(err('I\'m not currently playing anything!'), ephemeral=True)
@@ -1167,12 +1212,20 @@ class Music(commands.Cog):
 
         player = self.get_player(interaction)
         current = player.current
+        skipped = [(current.title, current.webpage_url)] if current else []
+        # Before the song stops, or the player would already take the next one
+        while len(skipped) < count and not player.queue.empty():
+            song = player.queue.get_nowait()
+            skipped.append((song.get('title') or 'Unknown Title', song.get('webpage_url')))
         queue_size = player.queue.qsize()
 
         vc.stop()
         self.save_state()
 
-        embed = card('skip', "Skipped", f"**{link(current.title, current.webpage_url)}**" if current else None,
+        titles = [f"**{link(shorten(title, 100), url)}**" for title, url in skipped[:SKIPPED_SHOWN]]
+        if len(skipped) > SKIPPED_SHOWN:
+            titles.append(f"and {len(skipped) - SKIPPED_SHOWN} more")
+        embed = card('skip', f"Skipped {len(skipped)} songs" if len(skipped) > 1 else "Skipped", *titles,
                      meta(f"Skipped by {interaction.user.mention}",
                           f"{queue_size} left in the queue" if queue_size else "The queue is empty now"),
                      thumbnail=current.thumbnail if current else None)

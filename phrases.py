@@ -2,6 +2,8 @@
 import difflib
 import re
 
+from genres import find_genre
+
 # How the speech model writes "Don'Ju" ("Don'Ju's", "Don't'Ju", "Don'Juice").
 # "Don't you" is left out: people say that all the time.
 WAKE = re.compile(
@@ -14,10 +16,17 @@ FILLER = r"(?:\W+(?:this|that|the|it|one|song|track|music|playing|now|please))*"
 SIMILAR = (r"(?:(?:play|start|put on)\W+)?(?:(?:(?:some|more)\W+)*(?:songs|music|something|stuff)|(?:some\W+)?more)"
            r"\W+(?:like|similar to)")
 THIS = r"(?:\W+(?:this|that|it|the current)(?:\W+(?:song|one|track))?(?:\W+please)?)"
+# "two" and "to" sound the same
+COUNTS = {word: n for n, words in enumerate((
+    'one', 'two to too couple', 'three', 'four for', 'five', 'six', 'seven', 'eight ate', 'nine', 'ten', 'eleven', 'twelve',
+    'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'), 1) for word in words.split()}
+
 # First match wins; a group is the command's argument
 RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
     ('stats', r"(?:(?:show|open)\W+(?:me\W+)?(?:the\W+)?)?(?:stats|statistics)"),
     ('unlisten', r"(?:stop|quit) listening.*"),
+    ('skip', r"skip\W+(?:(?:the|next|ahead|a|another)\W+)*(\d+|" + '|'.join(COUNTS) + r")"
+             r"(?:\W+(?:of|more|songs?|tracks?|times|please))*"),
     ('skip', r"(?:skip|next)" + FILLER),
     ('stop', r"stop" + FILLER),
     ('playing', r"(?:what's|what is|whats|was|now) (?:currently )?playing.*|what song is (?:this|that|it).*|"
@@ -62,11 +71,20 @@ def parse_command(text):
         return None
     for name, rule in RULES:
         if found := rule.fullmatch(said):
-            return name, next((group for group in found.groups() if group), '')
+            argument = next((group for group in found.groups() if group), '')
+            # "play some reggae" is a radio too
+            if name in ('play', 'radio') and (genre := find_genre(argument)):
+                return 'radio', genre
+            return name, argument
     return 'unknown', said
 
 def words(text):
     return re.findall(r"\w+", text.lower())
+
+def skip_count(said):
+    """How many songs "skip" means; 1 if they didn't say."""
+    said = said.lower()
+    return max(int(said) if said.isdecimal() else COUNTS.get(said, 1), 1)
 
 def pick_item(titles, said):
     """Which of the queue's titles someone means: its number, or part of its name. None if unclear."""

@@ -525,6 +525,35 @@ async def test_an_artist_radio_mixes_their_songs_with_similar_ones(monkeypatch):
     assert 'Artist radio' in interaction.sent[0].description and 'similar artists' in interaction.sent[0].description
 
 
+def test_a_genre_radio_leaves_out_a_mix_unlike_the_others():
+    reggae = [[result(f'{i}-{j}', f'Reggae {j}') for j in range(6)] for i in range(3)]
+    songs = music.genre_mix([*reggae, [result(f'x{j}', f'Other {j}') for j in range(6)]])
+    assert songs and all(song['channel'].startswith('Reggae') for song in songs)
+    assert music.genre_mix([]) == [] and len(music.genre_mix([reggae[0]])) == 6
+
+
+async def test_a_genre_radio_prefers_what_the_mixes_share(monkeypatch):
+    async def extract_info(query, **kwargs):
+        assert 'Reggae' in query
+        return {'entries': [result(f'seed{i}', f'Seed {i}', duration=3600) for i in range(6)] + [result('song', 'X')]}
+
+    async def playlist_info(url):
+        seed = url.split('RD')[1]
+        assert seed.startswith('seed')
+        shared = [result(f's{i}', f'Shared {i}') for i in range(20)] + [result(f'same{i}', 'One Band') for i in range(5)]
+        return {'entries': shared + [result(f'{seed}-{i}', f'{seed} {i}') for i in range(20)]}
+
+    monkeypatch.setattr(music, 'extract_info', extract_info)
+    monkeypatch.setattr(music, 'playlist_info', playlist_info)
+    music_cog = full_cog()
+    interaction = FakeInteraction()
+    await music_cog.queue_radio(interaction, 'some reggae music')
+    queued = [song['id'] for song in music_cog.players[1].queue._queue]
+    assert len(queued) == music.PLAYLIST_MAX_SONGS == len(set(queued))
+    assert {f's{i}' for i in range(20)} <= set(queued) and sum(song.startswith('same') for song in queued) == 2
+    assert 'Reggae radio added' in interaction.sent[0].description
+
+
 class FakeStore:
     kube = None
 

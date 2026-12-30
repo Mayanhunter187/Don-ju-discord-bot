@@ -9,7 +9,7 @@ import hearing
 import style
 from cogs import music, voice
 from hearing import Listener
-from phrases import parse_command, pick_item
+from phrases import parse_command, pick_item, skip_count
 from speech import HINT, is_speech
 
 KEY = bytes(range(32))
@@ -24,6 +24,16 @@ PCM = b'\x01\x00' * 2 * hearing.FRAME_SAMPLES
     ("Don'Ju skip this one", ('skip', '')),
     ("Hey Don'Ju, stop!", ('stop', '')),
     ("Don'Ju stop the music.", ('stop', '')),
+    ("Don'Ju, skip 3.", ('skip', '3')),
+    ("Don'Ju, skip three songs.", ('skip', 'three')),
+    ("Don'Ju, skip the next two songs.", ('skip', 'two')),
+    ("Don'Ju, skip to.", ('skip', 'to')),
+    ("Don'Ju, skip ahead 5 tracks please.", ('skip', '5')),
+    ("Don'Ju, skip a couple of songs.", ('skip', 'couple')),
+    ("Don'Ju, skip one.", ('skip', 'one')),
+    ("Don'Ju, skip this one.", ('skip', '')),
+    ("Don'Ju, skip the next one.", ('skip', 'one')),
+    ("Don'Ju skip to the good part", ('unknown', 'skip to the good part')),
     ("Don Ju play Mona June", ('play', 'Mona June')),
     ("Don'Ju, play Radio Ga Ga", ('play', 'Radio Ga Ga')),
     ("Don'Ju, put on Oxygen by Dirty Heads.", ('play', 'Oxygen by Dirty Heads')),
@@ -44,6 +54,18 @@ PCM = b'\x01\x00' * 2 * hearing.FRAME_SAMPLES
     ("Don'Ju make me a Bassnectar radio", ('radio', 'Bassnectar')),
     ("Don'Ju start a radio Mona June", ('radio', 'Mona June')),
     ("Don'Ju, make a radio", ('radio', '')),
+    ("Don'Ju, play reggae radio.", ('radio', 'Reggae')),
+    ("Don'Ju, play some reggae", ('radio', 'Reggae')),
+    ("Don'Ju, radio reggae", ('radio', 'Reggae')),
+    ("Don'Ju, start a drum and bass radio", ('radio', 'Drum and bass')),
+    ("Don'Ju, play some lo-fi music", ('radio', 'Lo-fi')),
+    ("Don'Ju, radio for the genre country", ('radio', 'Country')),
+    ("Don'Ju, play R&B", ('radio', 'R&B')),
+    ("Don'Ju, make a hip-hop radio", ('radio', 'Hip hop')),
+    ("Don'Ju, play songs like classic rock", ('radio', 'Classic rock')),
+    ("Don'Ju, play Rock and Roll All Nite", ('play', 'Rock and Roll All Nite')),
+    ("Don'Ju, play Pop Goes the Weasel", ('play', 'Pop Goes the Weasel')),
+    ("Don'Ju, play Country Roads", ('play', 'Country Roads')),
     ("Don'Ju, play songs by Bassnectar.", ('radio', 'Bassnectar')),
     ("Don'Ju play some music by Bassnectar", ('radio', 'Bassnectar')),
     ("Don'Ju songs by Bassnectar", ('radio', 'Bassnectar')),
@@ -266,6 +288,19 @@ async def test_skip_and_stop(room):
     assert 'Stopped' in await say(room, "Don'Ju, stop")
     assert room.guild.voice_client.stopped == 2
     assert room.queue() == []
+
+async def test_skip_several(room):
+    said = await say(room, "Don'Ju, skip three songs")
+    assert 'Skipped 3 songs' in said and 'Song a' in said and 'Song b' in said and 'Song c' not in said and '2 left' in said
+    assert room.queue() == ['c', 'd'] and room.guild.voice_client.stopped == 1
+    # More than there are skips them all
+    said = await say(room, "Don'Ju, skip 50")
+    assert 'Skipped 3 songs' in said and 'queue is empty' in said
+    assert room.queue() == []
+
+@pytest.mark.parametrize('said, count', [('', 1), ('3', 3), ('Two', 2), ('to', 2), ('couple', 2), ('twenty', 20), ('0', 1)])
+def test_skip_count(said, count):
+    assert skip_count(said) == count
 
 async def test_playing_and_queue(room):
     assert 'Now playing' in await say(room, "Don'Ju, what's playing?")

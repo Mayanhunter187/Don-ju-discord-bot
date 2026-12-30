@@ -8,9 +8,9 @@ downloaded once and cached on disk, and the queue survives restarts.
 | Command | What it does |
 |---|---|
 | `/play <url or search>` | Play a URL, or pick from the top five search results. A playlist URL adds its first 25 songs. `random` plays a cached song. |
-| `/radio <artist, song or url>` | An artist's name plays their songs mixed with similar artists'. A song plays with up to 24 similar ones. Both come from the Mixes YouTube makes. |
+| `/radio <genre, artist, song or url>` | A genre (`genres.py`) plays a different mix of its songs each time. An artist's name plays their songs mixed with similar artists'. A song plays with up to 24 similar ones. All come from the Mixes YouTube makes. |
 | `/playing` | Show the current song and its progress |
-| `/skip` | Skip to the next song |
+| `/skip [count]` | Skip to the next song, or skip several at once |
 | `/stop` | Stop playback and clear the queue |
 | `/queue` | Show the queue |
 | `/remove <item>` | Remove a song from the queue. A playlist or radio counts as one item; if one of its songs is playing, that is skipped too. |
