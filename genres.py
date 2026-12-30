@@ -24,6 +24,14 @@ BY_NAME = {plain(name): names.split('/')[0].strip()
 AROUND = re.compile(r"(?:(?:some|more|good|a|the|me|us|genre)\W+)*(.+?)(?:\W+(?:radio|music|songs|tunes|station|genre|please))*\W*",
                     re.IGNORECASE)
 
+def without_genre(text):
+    """"stick figure reggae" is about Stick Figure. A genre alone stays as it is."""
+    words = text.split()
+    for length in (3, 2, 1):
+        if len(words) > length and plain(' '.join(words[-length:])) in BY_NAME:
+            return ' '.join(words[:-length])
+    return text
+
 def find_genre(text):
     """The genre in "reggae", "some reggae music" or "the genre reggae"; None if it's anything else."""
     return BY_NAME.get(plain(AROUND.fullmatch(text.strip())[1])) if text.strip() else None

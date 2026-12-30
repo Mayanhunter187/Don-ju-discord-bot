@@ -23,11 +23,11 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import metrics
 import songstore
 import youtube
-from genres import find_genre
+from genres import find_genre, without_genre
 from phrases import new_volume, seek_target, skip_count
-from playercard import PlayerButtons
+from playercard import PlayerButtons, player_rows
 from stats import Stats
-from style import card, decorate, err, icon, meta, progress_bar
+from style import NO_MENTIONS, card, decorate, err, icon, meta, panel, progress_bar
 
 log = logging.getLogger(__name__)
 
@@ -46,6 +46,8 @@ ytdl_slots = asyncio.Semaphore(2)
 
 # An artist radio starts from this many of their songs, and skips clips shorter than this
 ARTIST_SEEDS = 3
+ARTISTS_SEEDS = 2  # for each, when there are several
+ARTISTS_MAX = 3
 RADIO_MIN_SECONDS = 60
 # A playlist asked for by name: how many search results to try, and the fewest songs one needs
 PLAYLIST_TRIES = 3
@@ -79,7 +81,7 @@ PLAYLIST_MAX_SONGS = 100
 STATE_SONG_KEYS = ('id', 'ext', 'title', 'webpage_url', 'duration', 'thumbnail',
                    'uploader', 'requested_by', 'by_voice', '_resume_position', 'group', 'group_name')
 
-SKIPPED_SHOWN = 5  # how many titles /skip lists
+SKIPPED_SHOWN = 3
 IDLE_SECONDS = 300  # leave voice after this long with nothing playing, or with nobody there
 IDLE_CHECK_SECONDS = 15
 HISTORY_SONGS = 20  # how far /back goes
@@ -210,6 +212,17 @@ def find_artist(search, entries):
     alike = difflib.SequenceMatcher(None, plain(search), plain(channel)).ratio()
     return channel if results >= 2 and alike >= 0.85 else None
 
+def radio_topic(search):
+    """What a radio is asked for, without the words that only say it's a radio."""
+    return re.sub(r"(?:\W+(?:radio|playlists?|songs|music|mix|station|please))+\W*$", '', search, flags=re.IGNORECASE) or search
+
+def artist_names(search):
+    """The artists in "Slightly Stoopid and Stick Figure reggae"."""
+    if find_genre(search):  # Drum and bass
+        return [search]
+    names = re.split(r"\s*(?:,|&|\+|\band\b|\bwith\b|\bplus\b)\s*", without_genre(search), flags=re.IGNORECASE)
+    return [name for name in dict.fromkeys(map(str.strip, names)) if name][:ARTISTS_MAX]
+
 def artist_mix(artist, found, mixes):
     """An artist's songs and similar ones, taking turns, without repeats."""
     own, similar, seen = [], [], set()
@@ -257,12 +270,12 @@ def song_links(songs):
     lines = [f"**{link(shorten(song.get('title') or 'Unknown Title', 100), song.get('webpage_url'))}**" for song in songs[:SKIPPED_SHOWN]]
     return lines + ([f"and {len(songs) - SKIPPED_SHOWN} more"] if len(songs) > SKIPPED_SHOWN else [])
 
-async def announce(interaction, embed, what):
+async def announce(interaction, embed):
     """Tell the channel what was queued. Voice control adds it to the card with what was said."""
     if getattr(interaction, 'by_voice', False):
-        await interaction.announce(embed, what)
+        await interaction.send(embed=embed)
     else:
-        await interaction.channel.send(embed=embed)
+        await interaction.channel.send(view=panel(embed), allowed_mentions=NO_MENTIONS)
 
 def queue_items(songs):
     """The queue as people see it: a list of lists of songs.
@@ -350,21 +363,14 @@ def queued_by(song):
     name = discord.utils.escape_markdown(song['requested_by'])
     return f"{icon('mic')} Queued by **{name}** with their voice" if song.get('by_voice') else f"Queued by **{name}**"
 
-def add_song_stats(embed, song, plays):
-    """Views, likes and so on, three to a row. What YouTube doesn't say is left out."""
+def song_stats(song, plays):
+    """Views, likes and so on as one small line. What YouTube doesn't say is left out."""
     facts = song_facts(song)
-    for name, key in (('Views', 'view_count'), ('Likes', 'like_count'), ('Comments', 'comment_count'),
-                      ('Subscribers', 'channel_follower_count')):
-        if facts.get(key) is not None:
-            embed.add_field(name=name, value=fmt_count(facts[key]))
-    uploaded = str(facts.get('upload_date') or '')
-    if facts.get('release_year'):
-        embed.add_field(name='Released', value=str(facts['release_year']))
-    elif re.fullmatch(r'\d{8}', uploaded):
-        embed.add_field(name='Uploaded', value=f"{uploaded[:4]}-{uploaded[4:6]}-{uploaded[6:]}")
-    if plays:
-        embed.add_field(name="Played by Don'Ju", value=f"{plays} time{'s' if plays != 1 else ''}")
-    return embed
+    parts = [f"{fmt_count(facts[key])} {name}" for name, key in (
+        ('views', 'view_count'), ('likes', 'like_count'), ('comments', 'comment_count'), ('subs', 'channel_follower_count'))
+        if facts.get(key) is not None]
+    year = str(facts.get('release_year') or facts.get('upload_date') or '')[:4]
+    return meta(*parts, year, plays and f"played {plays} time{'s' if plays != 1 else ''}")
 
 async def _run_youtube(call, *args):
     """Run one of youtube.py's calls in its own process.
@@ -677,18 +683,19 @@ class MusicPlayer:
     async def show_card(self, repost=False):
         """Update the player card. repost: move it down to the end of the chat."""
         async with self.card_lock:
-            embed, view = self.music.player_card(self)
-            # Kept out of discord.py's memory: the cog's own PlayerButtons answers for every card
-            view.stop()
+            embed, rows = self.music.player_card(self)
+            view = panel(embed, *rows)
             old = self.card
             try:
                 if old and (not repost or (old.channel == self.channel and self.channel.last_message_id == old.id)):
                     try:
-                        await old.edit(embed=embed, view=view)
+                        await old.edit(view=view, allowed_mentions=NO_MENTIONS)
                         return
-                    except discord.NotFound:
-                        old = None
-                self.card = await self.channel.send(embed=embed, view=view)
+                    except discord.HTTPException as e:
+                        # Gone, or from before the cards were panels: those can't be changed into one
+                        if e.status not in (400, 404):
+                            raise
+                self.card = await self.channel.send(view=view, allowed_mentions=NO_MENTIONS)
             except discord.HTTPException as e:
                 log.warning(f"Could not show the player card: {e}")
                 return
@@ -705,7 +712,7 @@ class MusicPlayer:
         self.current = self.loading = None
         if self.card:
             with contextlib.suppress(discord.HTTPException):
-                await self.card.edit(embed=card('stop', "Not playing", why, meta("`/play` brings me back")), view=None)
+                await self.card.edit(view=panel(card('stop', "Not playing", why, meta("`/play` brings me back"))))
 
 class SearchButton(ui.Button):
     def __init__(self, title, url, is_cached, cog, interaction_user):
@@ -1101,36 +1108,36 @@ class Music(commands.Cog):
         """The player card and its buttons."""
         voice = self.bot.get_cog('Voice')
         listening = bool(voice) and self.prefs(player.guild.id).on
-        buttons = PlayerButtons(player, voice=bool(voice), listening=listening)
+        rows = player_rows(player, voice=bool(voice), listening=listening)
         note = player.note[0] if player.note and time.monotonic() - player.note[1] < NOTE_SECONDS else None
-        status = meta(f"Volume {round(player.volume / NORMAL_VOLUME * 100)}%",
+        note = note and f"-# {note}"
+        status = meta(player.paused and "Paused", f"Volume {round(player.volume / NORMAL_VOLUME * 100)}%",
                       {'song': "Repeating this song", 'queue': "Repeating the queue"}.get(player.repeat),
                       voice and ("Listening for \"Don'Ju\"" if listening else "Voice control is off"))
-        note = note and f"-# {note}"
         source = player.current
         if not source:
             if player.loading:
                 song = player.loading
-                return card('loading', "Up next", f"**{link(song.get('title') or 'A song', song.get('webpage_url'))}**",
-                            note, status, thumbnail=song.get('thumbnail')), buttons
+                return card('loading', link(shorten(song.get('title') or 'A song', 100), song.get('webpage_url')),
+                            meta("Getting it ready"), note, status, thumbnail=song.get('thumbnail')), rows
             return card('music', "Nothing is playing",
                         "Say **\"Don'Ju, play\"** and a song name, or use `/play`." if listening else "Add something with `/play` or `/radio`.",
-                        note, status), buttons
+                        note), rows
 
         bar = None
         if source.duration:
-            bar = (f"{progress_bar(player.position(), source.duration)}\n"
+            bar = (f"{progress_bar(player.position(), source.duration)}  "
                    f"`{fmt_duration(min(player.position(), source.duration))} / {fmt_duration(source.duration)}`")
         items = queue_items(player.queue._queue)
         coming = [f"`{i}.` {discord.utils.escape_markdown(decorate(shorten(item_title(item), 60)))}"
                   for i, item in enumerate(items[:UP_NEXT_SHOWN], 1)]
         if coming:
             more = f" and {len(items) - UP_NEXT_SHOWN} more" if len(items) > UP_NEXT_SHOWN else ''
-            coming = [f"\n**Up next**{more}", *coming]
-        embed = card('pause' if player.paused else 'play', "Paused" if player.paused else "Now playing",
-                     f"**{link(source.title, source.webpage_url)}**", artist_line(source.data), queued_by(source.data),
-                     bar, *coming, note, status, image=source.thumbnail)
-        return add_song_stats(embed, source.data, self.stats.plays(source.data.get('id'))), buttons
+            coming = ['---', f"**Up next**{more}", *coming]
+        queued = queued_by(source.data)
+        return card('pause' if player.paused else 'play', link(shorten(source.title, 100), source.webpage_url),
+                    artist_line(source.data), song_stats(source.data, self.stats.plays(source.data.get('id'))),
+                    queued and f"-# {queued}", '---', bar, *coming, '---', note, status, thumbnail=source.thumbnail), rows
 
     async def queue_song(self, interaction: discord.Interaction, query: str, front=False):
         """Look a song up by URL and add it to the guild's queue."""
@@ -1183,17 +1190,15 @@ class Music(commands.Cog):
                 if not is_cache_hit and not will_play_immediately:
                     self.bot.loop.create_task(self.prefetch(data))
 
-                embed = card('added', "Added to the queue", f"**{link(data['title'], data['webpage_url'])}**",
-                             artist_line(data), None if by_voice else queued_by(data),
-                             meta(not by_voice and data.get('view_count') is not None and f"{fmt_count(data['view_count'])} views",
-                                  not by_voice and data.get('like_count') is not None and f"{fmt_count(data['like_count'])} likes"),
+                now = will_play_immediately
+                queued = None if by_voice else queued_by(data)
+                # The player card right below has the rest of a song that starts now
+                embed = card('play' if now else 'added', link(shorten(data['title'], 100), data['webpage_url']), artist_line(data),
+                             None if now else song_stats(data, self.stats.plays(data.get('id'))),
                              meta(fmt_duration(data['duration']) if data.get('duration') else None,
-                                  "Playing now" if will_play_immediately else "Up next" if front else f"#{player.queue.qsize()} in the queue",
-                                  "Cached" if is_cache_hit else "Downloading"),
-                             thumbnail=data.get('thumbnail'))
-                if by_voice:
-                    add_song_stats(embed, data, self.stats.plays(data.get('id')))
-                await announce(interaction, embed, "play a song" if will_play_immediately else "queue up a song")
+                                  "Playing now" if now else "Up next" if front else f"#{player.queue.qsize()} in the queue", queued),
+                             thumbnail=None if now else data.get('thumbnail'))
+                await announce(interaction, embed)
 
             # The status message was only for the requester; remove it
             try:
@@ -1258,6 +1263,7 @@ class Music(commands.Cog):
                     await interaction.edit_original_response(content=err("That isn't a link to a YouTube song."))
                     return
             else:
+                search = radio_topic(search)
                 genre = find_genre(search)
                 if genre and await self.queue_genre_radio(interaction, genre):
                     return
@@ -1267,6 +1273,8 @@ class Music(commands.Cog):
                     return
                 artist = find_artist(search, found)
                 if artist and await self.queue_artist_radio(interaction, artist, found):
+                    return
+                if await self.queue_artists_radio(interaction, search):
                     return
                 video_id = found[0]['id']
             url = f"https://www.youtube.com/watch?v={video_id}"
@@ -1305,16 +1313,44 @@ class Music(commands.Cog):
     async def queue_artist_radio(self, interaction, artist, found):
         """Queue an artist's songs mixed with similar ones. False if YouTube has too little of them."""
         own = [entry for entry in found if by_artist(entry, artist)]
-        seeds = [entry['id'] for entry in own if RADIO_MIN_SECONDS <= (entry.get('duration') or 0) <= MAX_SONG_SECONDS]
-        mixes = await asyncio.gather(*(song_mix(video_id) for video_id in seeds[:ARTIST_SEEDS]), return_exceptions=True)
-        mixes = [mix['entries'] for mix in mixes if not isinstance(mix, BaseException)]
-        songs, _ = playlist_songs(artist_mix(artist, own, mixes))
-        if not mixes or len(songs) < 2:
+        songs, _ = playlist_songs(await self.artist_songs(artist, own, ARTIST_SEEDS))
+        if len(songs) < 2:
             return False
         name = discord.utils.escape_markdown(artist)
         await self.queue_songs(interaction, songs, kind='radio', title="Artist radio added", name=f"📻 {artist}",
                                description=f"**{name}** and similar artists", skipped=0)
         return True
+
+    async def queue_artists_radio(self, interaction, search):
+        """Queue a radio for several artists, "Slightly Stoopid and Stick Figure". False if it doesn't name them."""
+        names = artist_names(search)
+        if len(names) < 2:
+            return False
+        searches = await asyncio.gather(*(extract_info(f"ytsearch10:{name}", download=False, process=False) for name in names),
+                                        return_exceptions=True)
+        artists = {}
+        for name, data in zip(names, searches, strict=True):
+            found = [] if isinstance(data, BaseException) else list(data.get('entries') or [])
+            if artist := find_artist(name, found):
+                artists[artist] = [entry for entry in found if by_artist(entry, artist)]
+        if len(artists) < 2:
+            return False
+        rows = await asyncio.gather(*(self.artist_songs(artist, own, ARTISTS_SEEDS) for artist, own in artists.items()))
+        songs = {entry['id']: entry for turn in itertools.zip_longest(*rows) for entry in turn if entry}
+        songs, _ = playlist_songs(songs.values())
+        if len(songs) < 2:
+            return False
+        shown = ' + '.join(artists)
+        await self.queue_songs(interaction, songs, kind='radio', title="Artist radio added", name=f"📻 {shown}",
+                               description=f"**{discord.utils.escape_markdown(shown)}** and similar artists", skipped=0)
+        return True
+
+    async def artist_songs(self, artist, own, seeds):
+        """An artist's songs mixed with similar ones. Empty if YouTube gives no mixes for them."""
+        ids = [entry['id'] for entry in own if RADIO_MIN_SECONDS <= (entry.get('duration') or 0) <= MAX_SONG_SECONDS]
+        mixes = await asyncio.gather(*(song_mix(video_id) for video_id in ids[:seeds]), return_exceptions=True)
+        mixes = [mix['entries'] for mix in mixes if not isinstance(mix, BaseException)]
+        return artist_mix(artist, own, mixes) if mixes else []
 
     async def queue_songs(self, interaction, songs, *, kind, title, name, description, skipped, total=None):
         """Queue several songs as one group and announce them in one message."""
@@ -1328,7 +1364,7 @@ class Music(commands.Cog):
                      meta(f"{added} song{'' if added == '1' else 's'} added"),
                      meta(kind == 'playlist' and len(songs) == PLAYLIST_MAX_SONGS and f"Up to {PLAYLIST_MAX_SONGS} songs at a time",
                           skipped and f"Skipped {skipped} unavailable or over {MAX_SONG_SECONDS // 60} minutes"))
-        await announce(interaction, embed, f"queue up a {kind}")
+        await announce(interaction, embed)
 
         # The status message was only for the requester; remove it
         with contextlib.suppress(discord.HTTPException):

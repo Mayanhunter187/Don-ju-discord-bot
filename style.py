@@ -9,6 +9,7 @@ import logging
 from pathlib import Path
 
 import discord
+from discord import ui
 
 log = logging.getLogger(__name__)
 
@@ -30,6 +31,9 @@ LOOK = {
     'bar_empty': ('▬', None), 'bar_end': ('▬', None),
 }
 BAR_LENGTH = 12
+PANEL_TEXT = 3900  # Discord allows 4000 characters of text on a panel
+# Unlike a card, a panel notifies the people it mentions
+NO_MENTIONS = discord.AllowedMentions.none()
 
 uploaded = {}  # icon -> the emoji as text, <:name:id>
 
@@ -65,6 +69,26 @@ def card(name, heading, *lines, thumbnail=None, image=None):
     if image:
         embed.set_image(url=image)
     return embed
+
+def panel(embed, *rows):
+    """A card as one of Discord's panels, which can hold buttons. A line of --- becomes a divider."""
+    text = embed.description or ''
+    if len(text) > PANEL_TEXT:
+        text = text[:PANEL_TEXT].rsplit('\n', 1)[0] + '\n...'
+    first, *others = text.split('\n---\n')
+    first = ui.TextDisplay(first)
+    box = ui.Container(accent_colour=embed.colour)
+    box.add_item(ui.Section(first, accessory=ui.Thumbnail(embed.thumbnail.url)) if embed.thumbnail.url else first)
+    for other in others:
+        box.add_item(ui.Separator())
+        box.add_item(ui.TextDisplay(other))
+    for row in rows:
+        box.add_item(ui.ActionRow(*row))
+    view = ui.LayoutView(timeout=None)
+    view.add_item(box)
+    # Kept out of discord.py's memory: PlayerButtons answers for the buttons on every panel
+    view.stop()
+    return view
 
 def progress_bar(position, duration):
     knob = min(int(position / duration * BAR_LENGTH), BAR_LENGTH - 1) if duration else 0

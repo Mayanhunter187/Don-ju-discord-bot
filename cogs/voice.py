@@ -21,7 +21,7 @@ from cogs.music import item_key, item_title, queue_items, shorten
 from hearing import Listener
 from phrases import after_name, parse_command, pick_item
 from speech import Speech
-from style import card, err, icon
+from style import LOOK, NO_MENTIONS, card, err, icon, panel
 
 log = logging.getLogger(__name__)
 
@@ -34,7 +34,10 @@ NOTICE_SECONDS = 20  # how long a card stays when nothing came of the command
 RETRY_SECONDS = 15  # after a failure; doubles each time, up to RETRY_MAX
 RETRY_MAX = 600
 WORKING_SECONDS = 60  # listening this long means it works again
-NO_MENTIONS = discord.AllowedMentions.none()
+STATUS_AFTER = 1  # seconds; what's quicker doesn't need a "Looking that up..."
+# Cards for these go away after a minute: the player card shows how things are now
+BRIEF = {'pause', 'resume', 'seek', 'volume', 'repeat', 'shuffle', 'playing', 'unlisten'}
+BRIEF_SECONDS = 60
 GUIDE = (
     "Start with **\"Don'Ju\"**, then:\n"
     "\n**Play**\n"
@@ -62,6 +65,7 @@ class VoiceInteraction:
     """Stands in for a slash command's interaction, so voice runs the same code.
 
     Each voice command has one card everyone sees: who said what, and under it what came of it.
+    A card is replaced instead of changed, which Discord would mark as "(edited)".
     """
     by_voice = True
 
@@ -75,6 +79,9 @@ class VoiceInteraction:
         self.followup = SimpleNamespace(send=self.send)
         self.message = None  # the card
         self.done = False  # the card has the outcome
+        self.seconds = None  # how long the outcome stays
+        self.waiting = None
+        self.doing = ''
 
     async def defer(self, **kwargs):
         pass
@@ -82,41 +89,53 @@ class VoiceInteraction:
     async def send(self, content=None, *, embed=None, ephemeral=False, seconds=NOTICE_SECONDS, **kwargs):
         """Put a command's answer on the card. What a slash command shows only the person goes away again."""
         self.done = True
-        lines = [content]
-        if embed:
-            heading, *lines = embed.description.split('\n')
-            lines = [f"**{heading.removeprefix('### ')}**", *lines]
-        await self.show('', *lines, embed=embed, seconds=seconds if ephemeral else None)
+        old = self.message
+        self.message = await self.post(embed or discord.Embed(description=content, color=LOOK['error' if ephemeral else 'mic'][1]),
+                                       seconds if ephemeral else self.seconds)
+        if old:
+            await self.remove(old)
 
-    async def show(self, *lines, what='', embed=None, seconds=None):
-        """Post the card, or change what's under the command."""
+    async def post(self, embed, seconds=None):
         said = discord.utils.escape_markdown(shorten(self.said, 200))
-        shown = card('mic', f"{discord.utils.escape_markdown(self.user.display_name)} used a voice command{what}",
-                     f"> Don'Ju{', ' + said if said else ''}", *lines)
-        if embed:
-            shown.color = embed.color
-            if embed.thumbnail.url:
-                shown.set_thumbnail(url=embed.thumbnail.url)
-            for field in embed.fields:
-                shown.add_field(name=field.name, value=field.value, inline=field.inline)
-        if self.message:
-            with contextlib.suppress(discord.NotFound):
-                await self.message.edit(embed=shown, **({'delete_after': seconds} if seconds else {}))
-                return
-        self.message = await self.channel.send(embed=shown, delete_after=seconds)
+        who = (f"-# {icon('mic')} **{discord.utils.escape_markdown(self.user.display_name)}** used a voice command: "
+               f"\"Don'Ju{', ' + said if said else ''}\"")
+        fields = [f"**{field.name}**\n{field.value}" for field in embed.fields]
+        shown = discord.Embed(description='\n'.join(filter(None, [who, embed.description, *fields])), color=embed.color)
+        if embed.thumbnail.url:
+            shown.set_thumbnail(url=embed.thumbnail.url)
+        return await self.channel.send(view=panel(shown), delete_after=seconds, allowed_mentions=NO_MENTIONS)
 
-    async def announce(self, embed, what):
-        """Put what was queued on the card, under what was said."""
-        self.done = True
-        # Without its own heading, which the card's replaces
-        await self.show('', *embed.description.split('\n')[1:], what=f" to {what}", embed=embed)
+    async def remove(self, message):
+        with contextlib.suppress(discord.HTTPException):
+            await message.delete()
+
+    def status(self, doing=''):
+        """Show what was said and what's being done about it, unless that's over in a moment."""
+        self.doing = doing or self.doing
+
+        async def show():
+            await asyncio.sleep(STATUS_AFTER)
+            if self.done:
+                return
+            with contextlib.suppress(discord.HTTPException):
+                message = await self.post(discord.Embed(description=self.doing, color=LOOK['mic'][1]))
+                if self.done:  # meanwhile
+                    await self.remove(message)
+                else:
+                    self.message = message
+
+        if self.waiting is None:
+            self.waiting = asyncio.create_task(show())
 
     async def edit_original_response(self, *, content=None, embed=None, view=None):
-        await self.show(content)
+        if content and content.startswith(icon('error')):
+            await self.send(content, ephemeral=True)
+        elif not self.done:
+            self.status(content)
 
     async def delete_original_response(self):
         if not self.done:
-            await self.show()
+            await self.send()
 
 
 class Voice(commands.Cog):
@@ -193,14 +212,11 @@ class Voice(commands.Cog):
             # For everyone, so they know the bot hears them and how to use it
             told = {member.id for member in self.people(guild)}
             try:
-                await channel.send(embed=card(
+                await channel.send(allowed_mentions=NO_MENTIONS, view=panel(card(
                     'mic', f"Listening in {discord.utils.escape_markdown(guild.voice_client.channel.name)}",
-                    "Say **\"Don'Ju\"** and what you want, like **play Mona June**, **skip**, **louder** or **more like this**. "
-                    "**\"Don'Ju, help\"** shows everything.",
-                    "-# I listen to everyone in the channel, also those who join later. What you say to me after "
-                    "\"Don'Ju\" is shown here; the rest is thrown away and no audio is saved.",
-                    "-# Don't want that? Say \"Don'Ju, stop listening to me\" or use **/listen just me**. "
-                    "**/listen** turns it off for everyone."))
+                    "Say **\"Don'Ju\"** and what you want, like **play Mona June** or **skip**. **\"Don'Ju, help\"** shows the rest.",
+                    "-# Everyone in the channel is heard. What you say after \"Don'Ju\" is shown here, and no audio is saved. "
+                    "Not for you? Use **/listen just me** or say \"Don'Ju, stop listening to me\".")))
                 self.music.prefs(guild.id).told |= told
             except (discord.HTTPException, AttributeError) as e:
                 log.warning(f"Could not say that voice control is on: {e!r}")
@@ -286,8 +302,7 @@ class Voice(commands.Cog):
 
     async def respond(self, command, interaction):
         # Everyone sees what was said to the bot, whatever comes of it
-        with contextlib.suppress(discord.HTTPException):
-            await interaction.show()
+        interaction.status()
         await self.run(command, interaction)
 
     def begin(self, guild, room, user):
@@ -391,6 +406,7 @@ class Voice(commands.Cog):
         name, argument = command
         metrics.COMMANDS.labels(f'voice_{name}').inc()
         log.info(f"Voice command: {name}")
+        interaction.seconds = BRIEF_SECONDS if name in BRIEF else None
         music = self.music
         plain = {'stop': music.stop, 'playing': music.now_playing, 'queue': music.queue_info, 'stats': music.stats_info,
                  'pause': music.pause, 'resume': music.resume, 'back': music.back, 'replay': music.replay,
@@ -430,7 +446,7 @@ class Voice(commands.Cog):
                 await interaction.send(embed=card('mic', "What you can say", GUIDE), ephemeral=True, seconds=90)
             else:
                 reply = "I don't know that one." if argument else "Yes?"
-                await interaction.send(f"{icon('mic')} {reply} Say **\"Don'Ju, help\"** for what I can do.", ephemeral=True)
+                await interaction.send(f"{reply} Say **\"Don'Ju, help\"** for what I can do.", ephemeral=True)
         except Exception as e:
             metrics.COMMAND_ERRORS.labels(f'voice_{name}').inc()
             log.error(f"Voice command {name} failed: {e!r}")

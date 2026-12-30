@@ -22,6 +22,7 @@ BUTTONS = {
     'quieter': ('quieter', 1, True, lambda music, press: music.change_volume(press, 'down')),
     'louder': ('louder', 1, True, lambda music, press: music.change_volume(press, 'up')),
     'listen': ('mic', 1, False, lambda music, press: music.bot.get_cog('Voice').toggle(press)),
+    'undo': ('undo', 2, False, lambda music, press: music.undo.callback(music, press)),
 }
 
 
@@ -58,7 +59,7 @@ class Control(ui.Button):
         if name == 'listen' and not listening:
             picture = 'mic_off'
         # The same id on every card, so cards from before an update keep working
-        super().__init__(emoji=icon(picture), row=row, custom_id=f'don-ju:{name}',
+        super().__init__(emoji=icon(picture), label="Bring them back" if name == 'undo' else None, row=row, custom_id=f'don-ju:{name}',
                          disabled=bool(player and needs_song and not player.current))
         self.name = name
 
@@ -79,12 +80,28 @@ class Control(ui.Button):
             player.say(f"{press.did} by {interaction.user.mention}")
 
 
+def player_rows(player, *, voice, listening):
+    """The buttons for the player card. Without a song, only the ones that do something."""
+    if player.current or player.loading:
+        names = [name for name in BUTTONS if name != 'undo']
+    else:
+        names = ['undo'] if player.dropped else []
+        names.append('listen')
+    rows = {}
+    for name in names:
+        if name != 'listen' or voice:
+            row = BUTTONS[name][1] if player.current or player.loading else 0
+            rows.setdefault(row, []).append(Control(name, player, listening))
+    return list(rows.values())
+
+
 class PlayerButtons(ui.View):
-    def __init__(self, player=None, *, voice=True, listening=True):
+    """Answers for the buttons on every player card, also ones from before a restart."""
+
+    def __init__(self):
         super().__init__(timeout=None)
         for name in BUTTONS:
-            if name != 'listen' or voice:
-                self.add_item(Control(name, player, listening))
+            self.add_item(Control(name))
 
     async def interaction_check(self, interaction):
         # During a handover both replicas are connected and get every press

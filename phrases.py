@@ -29,6 +29,10 @@ QUEUE_WORDS = r"(?:\W+(?:the|this|that|it|them|my|whole|entire|queue|cue|list|so
 
 # First match wins; a group is the command's argument
 RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
+    ('radio', r"(?:play|make|do|turn)\W+(?:it|this|that)\W+(?:like|into|as)\W+(?:(?:a|the)\W+)?radio(?:\W+please)?"),
+    # "play stick figure and slightly stoopid but make it like a radio"
+    ('radio', r"(?:play|start|put on|make|create)\W+(?:(?:me|us)\W+)?(.+?)\W+(?:(?:but|and)\W+)?(?:(?:make|do|play|turn)\W+(?:it|that)\W+)?"
+              r"(?:like|into|as)\W+(?:(?:a|the)\W+)?radio(?:\W+(?:station|please))*"),
     ('stats', r"(?:(?:show|open)\W+(?:me\W+)?(?:the\W+)?)?(?:stats|statistics)"),
     ('unlisten', r"(?:(?:stop|quit)\W+listening|don't\W+listen)(?:\W+to\W+(me)\b)?.*"),
     # There's no leaving by voice; this only says so
@@ -72,7 +76,7 @@ RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
     ('playlist', r"(?:(?:play|start|put on|queue up|queue|add)\W+)?(?:(?:me|us)\W+)?(?:(?:a|the|my)\W+)?playlist\W+"
                  r"(?:(?:called|named|of|for|with|by)\W+)?(.+)|"
                  r"(?:play|start|put on|queue up|queue|add)\W+(?:(?:me|us)\W+)?(?:(?:a|an|the|my|some)\W+)?"
-                 r"(?!(?:a|an|the|my|some|this|that)\W+playlist)(.+?)\W+playlist(?:\W+please)?"),
+                 r"(?!(?:a|an|the|my|some|this|that)\W+playlist)(.+?)\W+playlists?(?:\W+please)?"),
     # No argument: like the song that's playing
     ('radio', r"(?:(?:play|start|put on|turn on|make|create)\W+)?(?:(?:me|us)\W+)?(?:(?:a|the)\W+)?radio(?:\W+(?:of|for|from|with|like))?" + THIS + "?|"
               + SIMILAR + THIS),
@@ -86,6 +90,9 @@ RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
     # "play some songs by Bassnectar", "the artist Bassnectar"
     ('radio', r"(?:(?:play|start|put on|make|create)\W+)?(?:(?:me|us)\W+)?(?:(?:some|more|the)\W+)*(?:songs|music|stuff) (?:by|from)\W+(.+)|"
               r"(?:(?:play|start|put on|make|create)\W+)?(?:(?:a|an|the)\W+)?artist(?:\W+radio)?(?:\W+(?:for|of|from))?\W+(.+)"),
+    # "play stick figure radio", but not "play a song on the radio" or the song Car Radio
+    ('radio', r"(?:play|put on)\W+(?:(?:me|us)\W+)?(?:(?:a|an|some)\W+)?(?!car\W+radio)"
+              r"(?!.*\b(?:the|my|on|a|your|this)\W+radio)(.+?)\W+radio(?:\W+(?:station|please))*"),
     ('playnext', r"(?:play|queue|add|put)\W+(.+?)\W+(?:next|after this)(?:\W+please)?"),
     ('random', r"play\W+(?:(?:something|anything|a)\W+)?random(?:\W+(?:song|one|music))?"),
     ('play', r"(?:play|put on)\W+(.+)"),

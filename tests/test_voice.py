@@ -2,6 +2,7 @@ import asyncio
 import struct
 from types import SimpleNamespace
 
+import discord
 import pytest
 from nacl.secret import Aead
 
@@ -12,6 +13,7 @@ from cogs import music, voice
 from hearing import Listener
 from phrases import new_volume, parse_command, pick_item, seek_target, skip_count
 from speech import HINT, is_speech
+from tests.fakes import text_of
 
 KEY = bytes(range(32))
 ME, OTHER = 1, 2
@@ -127,6 +129,13 @@ PCM = b'\x01\x00' * 2 * hearing.FRAME_SAMPLES
     ("Don'Ju, skip the play list.", ('skip', 'playlist')),
     ("Don'Ju, skip ball.", ('skip', 'all')),
     ("Don'Ju, skip them all.", ('skip', 'all')),
+    ("Don'Ju, play stick figure radio", ('radio', 'stick figure')),
+    ("Don'Ju, play slightly stupid and stick figure reggae playlists but make it like a radio",
+     ('radio', 'slightly stupid and stick figure reggae playlists')),
+    ("Don'Ju, make it like a radio.", ('radio', '')),
+    ("Don'Ju, play car radio.", ('play', 'car radio')),
+    ("Don'Ju, play a song on the radio.", ('play', 'a song on the radio')),
+    ("Don'Ju, play Radio Ga Ga.", ('play', 'Radio Ga Ga')),
     ("Don'Ju, stop repeatin.", ('unknown', 'stop repeatin')),
     ("Don'Ju, skip the play-list.", ('skip', 'playlist')),
     ("Don'Ju, play the play list road trip.", ('playlist', 'road trip')),
@@ -309,22 +318,23 @@ def test_finds_the_person_again_on_a_new_stream(listener, clock):
     assert listener.stream == 555
 
 class Message:
-    def __init__(self, log, content=None, embed=None, delete_after=None):
+    def __init__(self, log, content=None, embed=None, delete_after=None, view=None):
         self.log = log
         self.channel = log
         self.id = id(self)
-        self.embed = embed
-        self.text = content or embed.description
+        self.view = view
+        self.text = content or (text_of(view) if view else embed.description)
         self.delete_after = delete_after
         self.deleted = False
 
-    async def edit(self, *, content=None, embed=None, view=None, delete_after=None):
-        self.embed = embed
-        self.delete_after = delete_after or self.delete_after
-        self.text = content or embed.description
+    async def edit(self, *, view, allowed_mentions=None):
+        view.to_components()
+        self.view = view
+        self.text = text_of(view)
 
     async def delete(self, *, delay=None):
         self.deleted = True
+        self.log.messages.remove(self)
 
 class Channel:
     id = 6
@@ -337,7 +347,10 @@ class Channel:
         return self.messages[-1].id if self.messages else None
 
     async def send(self, content=None, *, embed=None, view=None, delete_after=None, allowed_mentions=None):
-        self.messages.append(Message(self, content, embed, delete_after))
+        if view:
+            view.to_components()  # fails when Discord wouldn't take it
+            assert not allowed_mentions.users  # panels notify, embeds don't
+        self.messages.append(Message(self, content, embed, delete_after, view))
         return self.messages[-1]
 
 class VoiceClient:
@@ -430,7 +443,7 @@ async def test_skip_a_playlist_or_everything(room):
 
 async def test_playing_and_queue(room):
     assert 'Now playing' in await say(room, "Don'Ju, what's playing?")
-    assert room.player.card.text.startswith('### ▶️ Now playing') and '`0:20 / 1:00`' in room.player.card.text
+    assert room.player.card.text.startswith('### ▶️ [Now](u)') and '`0:20 / 1:00`' in room.player.card.text
     text = await say(room, "Don'Ju, show the queue")
     assert 'Bee (2 songs)' in text and '5 songs' in text
 
@@ -459,8 +472,8 @@ async def test_play_queues_the_first_playable_match(room, monkeypatch):
     assert asked == ['ytsearch5:Mona June', 'https://www.youtube.com/watch?v=good']
     assert 'Looking for' not in said and len(room.channel.messages) == 1
 
-@pytest.mark.parametrize('queued, what, place', [(True, 'queue up a song', '#5 in the queue'), (False, 'play a song', 'Playing now')])
-async def test_one_card_has_what_was_said_and_the_song(room, monkeypatch, queued, what, place):
+@pytest.mark.parametrize('queued, place', [(True, '#5 in the queue'), (False, 'Playing now')])
+async def test_one_card_has_what_was_said_and_the_song(room, monkeypatch, queued, place):
     found = song('dQw4w9WgXcQ', duration=60, thumbnail='https://i.ytimg.com/x.jpg', channel='Artist', view_count=3_814_978, like_count=29188)
 
     async def extract_info(query, **kwargs):
@@ -479,10 +492,11 @@ async def test_one_card_has_what_was_said_and_the_song(room, monkeypatch, queued
     await room.voice.respond(('play', 'Mona June'), interaction)
     [card] = room.channel.messages
     lines = card.text.split('\n')
-    assert f'Me used a voice command to {what}' in lines[0] and lines[1] == "> Don'Ju, play Mona June"
+    assert '**Me** used a voice command: "Don\'Ju, play Mona June"' in lines[0]
     assert 'Song dQw4w9WgXcQ' in card.text and 'Artist' in card.text and place in card.text
-    assert [(f.name, f.value) for f in card.embed.fields] == [('Views', '3.8M'), ('Likes', '29.2K'), ("Played by Don'Ju", '2 times')]
-    assert card.embed.thumbnail.url
+    # A song that starts now has these on the player card
+    assert ('3.8M views  •  29.2K likes  •  played 2 times' in card.text) == queued
+    assert any(isinstance(item, discord.ui.Thumbnail) for item in card.view.walk_children()) == queued
 
 
 async def test_voice_shows_who_queued_a_song(room, monkeypatch):
@@ -492,7 +506,7 @@ async def test_voice_shows_who_queued_a_song(room, monkeypatch):
     monkeypatch.setattr(music, 'playlist_info', playlist_info)
     room.music.players[9].current.webpage_url = 'https://youtu.be/dQw4w9WgXcQ'
     said = await say(room, "Don'Ju, radio")
-    assert 'Me used a voice command to queue up a radio' in said and 'Songs like **' in said and '1 songs' not in said
+    assert '**Me** used a voice command' in said and 'Radio added' in said and 'Songs like **' in said and '1 songs' not in said
     assert len(room.channel.messages) == 1
     assert room.music.players[9].queue._queue[-1]['by_voice'] is True
 
@@ -586,13 +600,14 @@ async def test_each_command_has_one_card(room):
         interaction = voice.VoiceInteraction(room.bot, room.guild, room.channel, room.user, said)
         await room.voice.respond(parse_command(f"Don'Ju, {said}"), interaction)
         [card] = room.channel.messages
-        assert f"> Don'Ju, {said}" in card.text and shown in card.text and ' by <@1>' not in card.text and not card.delete_after
+        assert f'"Don\'Ju, {said}"' in card.text and shown in card.text and ' by <@1>' not in card.text
+        assert card.delete_after == (None if said in ('skip', 'stop', 'undo') else voice.BRIEF_SECONDS)
 
 async def test_pause_keeps_the_position(room):
     await say(room, "Don'Ju, pause")
     room.player.paused_at -= 5
     assert room.player.paused and room.player.position() == pytest.approx(15, abs=1)
-    assert '⏸️ Paused' in room.music.player_card(room.player)[0].description
+    assert '### ⏸️ ' in room.music.player_card(room.player)[0].description and '-# Paused' in room.music.player_card(room.player)[0].description
     assert 'paused already' in await say(room, "Don'Ju, pause")
     await say(room, "Don'Ju, resume")
     assert not room.player.paused and room.player.position() == pytest.approx(15, abs=1)
@@ -742,9 +757,43 @@ async def test_one_player_card(room):
     text = room.music.player_card(room.player)[0].description
     assert 'Skipped by <@1>' in text and 'Up next' in text and '📻 Bee (2 songs)' in text and 'Volume 100%' in text
     room.player.current = None
-    embed, buttons = room.music.player_card(room.player)
-    assert 'Nothing is playing' in embed.description
-    assert {b.name for b in buttons.children if not b.disabled} == {'queue', 'listen'}
+    embed, rows = room.music.player_card(room.player)
+    assert 'Nothing is playing' in embed.description and [b.name for row in rows for b in row] == ['listen']
+    room.player.dropped = [song('x')]
+    assert [b.name for row in room.music.player_card(room.player)[1] for b in row] == ['undo', 'listen']
+
+async def test_a_card_from_before_the_panels_is_replaced(room):
+    await room.player.show_card()
+    old = room.player.card
+
+    async def edit(**kwargs):
+        raise discord.HTTPException(SimpleNamespace(status=400, reason='Bad Request'), 'no')
+
+    old.edit = edit
+    await room.player.show_card()
+    assert old.deleted and room.channel.messages == [room.player.card]
+
+async def test_a_slow_command_says_it_is_working(room, monkeypatch):
+    monkeypatch.setattr(voice, 'STATUS_AFTER', 0.02)
+    go = asyncio.Event()
+
+    async def radio(interaction, search):
+        await interaction.edit_original_response(content='Tuning')
+        await go.wait()
+        await interaction.send('Tuned')
+
+    room.music.queue_radio = radio
+    interaction = voice.VoiceInteraction(room.bot, room.guild, room.channel, room.user, 'radio x')
+    task = asyncio.create_task(room.voice.respond(('radio', 'x'), interaction))
+    await wait_for(lambda: room.channel.messages)
+    assert 'Tuning' in room.channel.messages[0].text
+    go.set()
+    await task
+    assert ['Tuned' in message.text for message in room.channel.messages] == [True]
+
+def test_a_long_card_still_fits():
+    view = style.panel(style.card('queue', 'Long', *['x' * 90] * 60), [playercard.Control('queue')])
+    assert len(text_of(view)) < 4000 and view.to_components()
 
 async def test_buttons(room):
     replies = []
@@ -793,8 +842,8 @@ async def test_session_acts_and_never_logs_speech(room, ears, caplog):
     assert (FakeSpeech.started, FakeSpeech.stopped) == (1, 1)
     assert "4 clips, 3 commands" in caplog.text
     # Everyone sees what was said to the bot, and nothing else
-    heard = [message.text for message in room.channel.messages if 'Me used a voice command' in message.text]
-    assert [text.split('> ')[1].split('\n')[0] for text in heard] == ["Don'Ju, skip", "Don'Ju, what about secrets", "Don'Ju, stop listening to me"]
+    heard = [message.text for message in room.channel.messages if '**Me** used a voice command' in message.text]
+    assert [text.split('command: "')[1].split('\n')[0].strip('"') for text in heard] == ["Don'Ju, skip", "Don'Ju, what about secrets", "Don'Ju, stop listening to me"]
     assert not any('tell anyone' in message.text for message in room.channel.messages)
     assert "tell anyone" not in caplog.text and "secrets" not in caplog.text
     # Still on for others, but never again for this person

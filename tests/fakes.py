@@ -40,3 +40,8 @@ class FakeKube:
         obj.setdefault('metadata', {})['resourceVersion'] = str(self.version)
         self.objects[path] = obj
         return copy.deepcopy(obj)
+
+
+def text_of(view):
+    """All the text on a panel."""
+    return '\n'.join(item.content for item in view.walk_children() if hasattr(item, 'content'))
