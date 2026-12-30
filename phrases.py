@@ -54,6 +54,8 @@ RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
     ('shuffle', r"(?:shuffle|mix it up|mix up)" + QUEUE_WORDS),
     ('clear', r"(?:clear|empty)" + QUEUE_WORDS),
     ('undo', r"undo" + QUEUE_WORDS + r"|(?:bring|put)\W+(?:it|that|them|the songs?|the queue|the playlist|the radio)\W+back(?:\W+please)?"),
+    ('skip', r"stop\W+(?:(?:the|this|that)\W+)?(playlist|radio)(?:\W+please)?"),
+    ('skip', r"skip\W+(?:it|them|at|these|those)\W+(all)(?:\W+please)?"),
     ('skip', r"skip\W+(?:to the end of\W+)?(?:(?:the|this|that|whole|entire|rest of)\W+)*(playlist|radio)(?:\W+please)?"),
     ('skip', r"skip\W+(all|everything)(?:\W+(?:of|the|them|it|these|those|songs?|tracks?|music|queue|in|please))*|"
              r"skip\W+(?:the\W+)?(?:(?:whole|entire|rest of the)\W+)?(?:queue|cue)"),
@@ -90,6 +92,14 @@ RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
     ('help', r"help.*"),
 )]
 
+# Short commands the speech model often gets nearly right, like "skip ball". Not "stop":
+# that one has to be heard properly.
+COMMON = ("skip", "skip all", "skip this song", "skip the playlist", "skip the radio", "skip everything", "pause", "resume",
+          "go back", "previous song", "play it again", "shuffle", "shuffle the queue", "repeat this song", "repeat the queue",
+          "stop repeating", "louder", "quieter", "volume up", "volume down", "undo", "bring it back", "show the queue",
+          "what's playing", "remove the playlist", "remove the radio", "more like this", "stop listening", "help")
+CLOSE_ENOUGH = 0.85
+
 NUMBERS = {word: n for n, words in enumerate((
     'one first', 'two second to too', 'three third', 'four fourth for', 'five fifth', 'six sixth', 'seven seventh',
     'eight eighth ate', 'nine ninth', 'ten tenth'), 1) for word in words.split()}
@@ -107,6 +117,16 @@ def parse_command(text):
     said = after_name(text)
     if said is None:
         return None
+    # The speech model likes to write it as two words
+    said = re.sub(r"\bplay[ -]+list\b", "playlist", said, flags=re.IGNORECASE)
+    said = re.sub(r"^((?:show|open|shuffle|clear|empty|skip|repeat|loop)\b.*\bthe) (?:cube|cute|q|kew)$", r"\1 queue", said, flags=re.IGNORECASE)
+    if command := match_rules(said):
+        return command
+    if not said.lower().startswith('stop') and (close := difflib.get_close_matches(said.lower(), COMMON, 1, CLOSE_ENOUGH)):
+        return match_rules(close[0])
+    return 'unknown', said
+
+def match_rules(said):
     for name, rule in RULES:
         if found := rule.fullmatch(said):
             argument = next((group for group in found.groups() if group), '')
@@ -118,7 +138,7 @@ def parse_command(text):
             if name in ('play', 'radio') and (genre := find_genre(argument)):
                 return 'radio', genre
             return name, argument
-    return 'unknown', said
+    return None
 
 def words(text):
     return re.findall(r"\w+", text.lower())
