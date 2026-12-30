@@ -4,6 +4,7 @@ import types
 
 import pytest
 
+import radiomenu
 from cogs import music, playlists
 from phrases import parse_command
 from radio import BATCH, LOW, Radio, Taste
@@ -384,3 +385,71 @@ async def test_clear_ends_a_radio_with_nothing_waiting(on):
     on.player.queue._queue.clear()
     await say(on, "Don'Ju, clear the queue")
     assert on.player.radio is None
+
+def test_radios_are_remembered():
+    taste = Taste()
+    for name in ('a', 'b', 'a', *'cdefghi'):
+        taste.started(name, f'search {name}')
+    kept = Taste.from_dict(json.loads(json.dumps(taste.to_dict())))
+    assert [name for name, _ in kept.radios] == list('acdefghi') and kept.radios[0] == ['a', 'search a']
+
+async def test_the_menu_offers_the_song_the_artist_recent_ones_and_genres(on):
+    on.player.current.data.update(channel='KBong - Topic', title='Lit', webpage_url='u')
+    on.music.taste(9).started('Reggae', 'Reggae')
+    on.music.taste(9).started('Sublime', 'Sublime')
+    offered = radiomenu.suggestions(on.music, 9)
+    assert [(label, what) for label, what, *_ in offered[:4]] == [
+        ('Lit - KBong', "Like the song that's on"), ('KBong', "The artist that's on"), ('Sublime', 'Played here before'), ('Reggae', 'Played here before')]
+    assert [label for label, *_ in offered].count('Reggae') == 1 and offered[0][2:] == ('u', False) and len(offered) <= 25
+
+async def test_picking_from_the_menu_starts_it(on):
+    asked, sent = [], []
+
+    async def queue_radio(interaction, search, include_song=True):
+        asked.append((search, include_song))
+
+    async def join(interaction):
+        return True
+
+    async def send(content, view=None, ephemeral=False):
+        sent.append((content, view, ephemeral))
+
+    on.music.queue_radio, on.music.join = queue_radio, join
+    on.player.current.data['webpage_url'] = 'u'
+    interaction = types.SimpleNamespace(guild=on.guild, user=on.user, response=types.SimpleNamespace(send_message=send))
+    await music.Music.radio.callback(on.music, interaction)  # without a name
+    [(content, menu, private)] = sent
+    assert '**Stick Figure** is on' in content and private and menu.to_components()
+    menu.pick._values = ['0']
+    await menu.pick.callback(interaction)
+    menu.pick._values = [str(len(menu.offered) - 1)]
+    await menu.pick.callback(interaction)
+    assert asked == [('u', False), ('Chillout', True)]
+    on.user.voice = None
+    await menu.pick.callback(interaction)
+    assert 'Join a voice channel' in sent[-1][0] and len(asked) == 2
+
+async def test_starting_a_radio_with_nothing_on_plays_the_last_one(on):
+    asked = []
+
+    async def queue_radio(interaction, search, include_song=True):
+        asked.append(search)
+        await interaction.send('ok')
+
+    async def join(interaction):
+        return True
+
+    on.music.queue_radio, on.music.join = queue_radio, join
+    on.player.current = None
+    assert 'Nothing is playing' in await say(on, "Don'Ju, start a radio")
+    on.music.taste(9).started('Sublime', 'Sublime')
+    await say(on, "Don'Ju, start a radio")
+    assert asked == ['Sublime']
+
+async def test_the_card_says_which_radio_is_on(on):
+    on.player.radio.bias = {'Sublime': -1, 'KBong': 1}
+    embed, rows = on.music.player_card(on.player)
+    assert '-# 📻 Stick Figure radio  •  Less Sublime  •  More KBong' in embed.description
+    assert [b.name for b in rows[2]] == ['more', 'less', 'endradio']
+    on.player.radio = None
+    assert len(on.music.player_card(on.player)[1]) == 2

@@ -47,7 +47,8 @@ GUIDE = (
     "• **radio** and a genre, an artist or a song name, or **play some reggae**\n"
     "• **more like this** for songs like the one playing\n"
     "\n**Radio**\n"
-    "• It keeps going. **stop the radio** ends it\n"
+    "• **start a radio** goes on from this song, or with the last radio\n"
+    "• **change the radio to** and an artist or genre, **turn off the radio**\n"
     "• **more** and an artist or genre, **less** and an artist, or **less of this**\n"
     "\n**Your own playlists**\n"
     "• **make a playlist of** a genre, artists or **what we play most**\n"
@@ -468,7 +469,7 @@ class Voice(commands.Cog):
                 await interaction.send(embed=notice)
             elif name == 'leave':
                 await interaction.send("I don't leave when told by voice, so it can't happen by accident. "
-                                       "I go by myself after 5 minutes without music or people.", ephemeral=True)
+                                       "`/leave` sends me away, and I go by myself after 5 minutes without music or people.", ephemeral=True)
             elif name == 'help':
                 await interaction.send(embed=card('mic', "What you can say", GUIDE), ephemeral=True, seconds=90)
             else:
@@ -483,7 +484,10 @@ class Voice(commands.Cog):
     async def radio_from_current(self, interaction):
         player = self.music.players.get(interaction.guild.id)
         if not player or not player.current:
-            return await interaction.send(err("Nothing is playing. Say **radio** and a song name."), ephemeral=True)
+            # The last one, then
+            if radios := self.music.taste(interaction.guild.id).radios:
+                return await self.music.queue_radio(interaction, radios[-1][1])
+            return await interaction.send(err("Nothing is playing. Say **radio** and an artist, a song or a genre."), ephemeral=True)
         # It's playing already, so only the similar songs are added
         await self.music.queue_radio(interaction, player.current.webpage_url, include_song=False)
 

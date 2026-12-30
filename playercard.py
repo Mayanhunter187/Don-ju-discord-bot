@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import discord
 from discord import ui
 
+import radiomenu
 from style import err, icon
 
 log = logging.getLogger(__name__)
@@ -20,6 +21,11 @@ BUTTONS = {
     'shuffle': ('shuffle', 1, True, lambda music, press: music.shuffle.callback(music, press)),
     'repeat': ('repeat', 1, True, lambda music, press: music.repeat.callback(music, press, 'next')),
     'listen': ('mic', 1, False, lambda music, press: music.bot.get_cog('Voice').toggle(press)),
+    'radio': ('radio', 1, False, lambda music, press: radiomenu.show(music, press.interaction)),
+    # While a radio is on
+    'more': ('added', 2, True, lambda music, press: music.more.callback(music, press, 'this')),
+    'less': ('remove', 2, True, lambda music, press: music.less.callback(music, press, 'this')),
+    'endradio': ('stop', 2, False, lambda music, press: music.skip.callback(music, press, 'radio')),
     'undo': ('undo', 2, False, lambda music, press: music.undo.callback(music, press)),
 }
 
@@ -39,7 +45,18 @@ class Press:
         self.channel = interaction.channel
         self.user = interaction.user
         self.did = None
-        self.response = SimpleNamespace(send_message=self.reply)
+        self.response = SimpleNamespace(send_message=self.reply, defer=self.defer)
+
+    async def defer(self, **kwargs):
+        await self.interaction.response.defer()
+
+    async def edit_original_response(self, *, content=None, **kwargs):
+        """Where a command says how it's going. Only say so when it didn't work."""
+        if content and content.startswith(icon('error')):
+            await self.interaction.followup.send(content, ephemeral=True)
+
+    async def delete_original_response(self):
+        pass
 
     async def reply(self, content=None, *, embed=None, ephemeral=False, **kwargs):
         if ephemeral or self.private:
@@ -63,8 +80,8 @@ class Control(ui.Button):
             label = f'Repeating {player.repeat}'
         elif name == 'listen':
             label = 'Stop listening' if listening else 'Start listening'
-        elif name == 'undo':
-            label = 'Bring back'
+        else:
+            label = {'undo': 'Bring back', 'more': 'More like this', 'less': 'Less like this', 'endradio': 'Stop radio'}.get(name, label)
         # The same id on every card, so cards from before an update keep working
         super().__init__(emoji=icon(picture), label=label, row=row, custom_id=f'don-ju:{name}',
                          disabled=bool(player and needs_song and not player.current))
@@ -90,10 +107,11 @@ class Control(ui.Button):
 def player_rows(player, *, voice, listening):
     """The buttons for the player card. Without a song, only the ones that do something."""
     if player.current or player.loading:
-        names = [name for name in BUTTONS if name != 'undo']
+        steer = ('more', 'less', 'endradio')
+        names = [name for name in BUTTONS if name != 'undo' and (player.radio or name not in steer)]
     else:
         names = ['undo'] if player.dropped else []
-        names.append('listen')
+        names += ['radio', 'listen']
     rows = {}
     for name in names:
         if name != 'listen' or voice:

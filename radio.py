@@ -16,6 +16,7 @@ SAME_ARTIST = 2  # songs in a batch by an artist the radio isn't about
 WEIGHT = 6  # places in the pool one like or dislike is worth
 TASTE_MAX = 3
 PLAYS_KEPT = 200
+RADIOS_KEPT = 8
 RETRY_SECONDS = 60  # after YouTube gave nothing
 ARTISTS_KEPT = 200
 SONG_KEYS = ('id', 'title', 'webpage_url', 'duration', 'channel')
@@ -44,7 +45,8 @@ def keep(song):
 class Taste:
     """What a server likes, from what people skip early and play again."""
 
-    def __init__(self, artists=None, never=(), plays=None):
+    def __init__(self, artists=None, never=(), plays=None, radios=()):
+        self.radios = [list(radio) for radio in radios]  # [name, search] of the last ones
         self.plays = dict(plays or {})  # song id -> times played here
         self.artists = dict(artists or {})  # plain name -> -3 to 3
         self.never = list(never)  # songs skipped early
@@ -68,6 +70,9 @@ class Taste:
         if song.get('id') and song['id'] not in self.never:
             self.never = [*self.never, song['id']][-HEARD_MAX:]
 
+    def started(self, name, search):
+        self.radios = [*(radio for radio in self.radios if radio[0] != name), [name, search]][-RADIOS_KEPT:]
+
     def count(self, song):
         if song.get('id'):
             self.plays[song['id']] = self.plays.pop(song['id'], 0) + 1
@@ -78,11 +83,11 @@ class Taste:
         return self.artists.get(plain(artist_of(song)), 0)
 
     def to_dict(self):
-        return {'artists': self.artists, 'never': self.never, 'plays': self.plays}
+        return {'artists': self.artists, 'never': self.never, 'plays': self.plays, 'radios': self.radios}
 
     @classmethod
     def from_dict(cls, data):
-        return cls(data.get('artists'), data.get('never') or (), data.get('plays'))
+        return cls(data.get('artists'), data.get('never') or (), data.get('plays'), data.get('radios') or ())
 
 
 class Radio:

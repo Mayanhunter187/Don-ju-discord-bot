@@ -60,7 +60,12 @@ RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
     ('shuffle', r"(?:shuffle|mix it up|mix up)" + QUEUE_WORDS),
     ('clear', r"(?:clear|empty)" + QUEUE_WORDS),
     ('undo', r"undo" + QUEUE_WORDS + r"|(?:bring|put)\W+(?:it|that|them|the songs?|the queue|the playlist|the radio)\W+back(?:\W+please)?"),
-    ('skip', r"stop\W+(?:(?:the|this|that)\W+)?(playlist|radio)(?:\W+please)?"),
+    ('skip', r"(?:stop|end|kill|cancel|turn off|shut off)\W+(?:(?:the|this|that)\W+)?(playlist|radio)(?:\W+please)?|"
+             r"turn\W+(?:the\W+)?(radio)\W+off(?:\W+please)?|(radio)\W+off"),
+    ('playing', r"(?:what|which) (?:radio|station)\b.*|what's (?:this|the) radio.*"),
+    # Only when they say it's about the radio: "switch to the next song" isn't
+    ('radio', r"(?:change|switch)\W+(?:(?:the|this)\W+)?(?:radio|station|music)\W+to\W+(?:(?:a|an|the)\W+)?(.+?)(?:\W+(?:radio|station))?(?:\W+please)?|"
+              r"(?:change|switch)\W+(?:it\W+)?to\W+(?:(?:a|an|the)\W+)?(.+?)\W+(?:radio|station)(?:\W+please)?"),
     # "skip song 3", "skip songs 5 to 10": those numbers, not that many
     ('skip', r"skip\W+(?:(?:the|over)\W+)*((?:songs?|tracks?|numbers?)\W+" + ONE_NUMBER + MORE_NUMBERS + r"*)(?:\W+please)?|"
              r"skip\W+(" + ONE_NUMBER + MORE_NUMBERS + r"+)(?:\W+please)?|"
@@ -89,7 +94,7 @@ RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
                  r"(?:play|start|put on|queue up|queue|add)\W+(?:(?:me|us)\W+)?(?:(?:a|an|the|my|some)\W+)?"
                  r"(?!(?:a|an|the|my|some|this|that)\W+playlist)(.+?)\W+playlists?(?:\W+please)?"),
     # No argument: like the song that's playing
-    ('radio', r"(?:(?:play|start|put on|turn on|make|create)\W+)?(?:(?:me|us)\W+)?(?:(?:a|the)\W+)?radio(?:\W+(?:of|for|from|with|like))?" + THIS + "?|"
+    ('radio', r"(?:(?:play|start|put on|turn on|make|create)\W+)?(?:(?:me|us)\W+)?(?:(?:a|the|some|new|another|different)\W+)*radio(?:\W+(?:of|for|from|with|like))?" + THIS + "?|"
               + SIMILAR + THIS),
     # Not "play radio ...": that may be a song, like Radio Ga Ga
     ('radio', r"radio\W+(?:(?:of|for|from|with|like|by)\W+)?(?:the artist\W+)?(.+?)(?:\W+radio)?|"

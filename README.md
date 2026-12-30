@@ -8,7 +8,7 @@ downloaded once and cached on disk, and the queue survives restarts.
 | Command | What it does |
 |---|---|
 | `/play <url or search>` | Play a URL, or pick from the top five search results. A playlist URL adds its first 100 songs. `random` plays a cached song. |
-| `/radio <genre, artist, song or url>` | Songs of a genre (`genres.py`), of an artist or several mixed with similar ones, or like a song. All come from the Mixes YouTube makes. It queues 5 at a time and keeps going until `/skip playlist` or `/stop`. |
+| `/radio [genre, artist, song or url]` | On its own, a menu with the song that's on, recent radios and genres. Songs of a genre (`genres.py`), of an artist or several mixed with similar ones, or like a song. All come from the Mixes YouTube makes. It queues 5 at a time and keeps going until `/skip playlist` or `/stop`. |
 | `/more <artist or genre>`, `/less <artist>` | Steer the radio that's on |
 | `/playing` | Show the current song and its progress |
 | `/playlist <name or url>` | Play a saved playlist, or one from YouTube, up to 100 songs |
@@ -22,6 +22,7 @@ downloaded once and cached on disk, and the queue survives restarts.
 | `/volume <0-200>` | Set how loud it is. 100 is normal. |
 | `/repeat [song, queue or off]` | Repeat the song or the whole queue |
 | `/stop` | Stop playback and clear the queue |
+| `/leave` | Send the bot out of the voice channel. `/undo` brings the queue back next time. Not by voice, so it can't happen by accident. |
 | `/undo` | Bring back what was last skipped, stopped, cleared or removed, or the queue from when the bot left |
 | `/queue` | Show the queue |
 | `/jump <item>` | Play something from the queue now, and keep the rest |

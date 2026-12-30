@@ -27,6 +27,7 @@ import youtube
 from genres import find_genre, without_genre
 from phrases import new_volume, seek_target, skip_count, song_numbers
 from playercard import PlayerButtons, player_rows
+import radiomenu
 from radio import BATCH, LOW, POOL_MAX, RETRY_SECONDS, Radio, Taste, artist_of, plain
 from stats import Stats
 from style import NO_MENTIONS, card, decorate, err, escape, icon, meta, panel, progress_bar, reply
@@ -324,8 +325,14 @@ async def announce(interaction, embed):
     """Tell the channel what was queued. Voice control adds it to the card with what was said."""
     if getattr(interaction, 'by_voice', False):
         await interaction.send(embed=embed)
+    elif getattr(interaction, 'by_button', False):
+        await interaction.response.send_message(embed=embed)
     else:
         await interaction.channel.send(view=panel(embed), allowed_mentions=NO_MENTIONS)
+
+def radio_line(radio):
+    """Which radio is on, and what people asked more and less of."""
+    return meta(decorate(radio.name) + " radio", *(f"{'More' if way > 0 else 'Less'} {escape(shorten(name, 40))}" for name, way in radio.bias.items()))
 
 def queue_items(songs):
     """The queue as people see it: a list of lists of songs.
@@ -1313,7 +1320,7 @@ class Music(commands.Cog):
         queued = queued_by(source.data)
         return card('pause' if player.paused else 'play', "Paused" if player.paused else "Now playing",
                     f"**{link(song_heading(source.data), source.webpage_url)}**", artist_line(source.data),
-                    song_stats(source.data, self.stats.plays(source.data.get('id'))), queued and f"-# {queued}",
+                    song_stats(source.data, self.stats.plays(source.data.get('id'))), queued and f"-# {queued}", player.radio and radio_line(player.radio),
                     below and '---', *below, image=source.thumbnail), rows
 
     async def queue_song(self, interaction: discord.Interaction, query: str, front=False):
@@ -1462,6 +1469,8 @@ class Music(commands.Cog):
             return
         self.drop(player, player.from_radio())
         player.radio = radio
+        self.taste(interaction.guild.id).started(found.name, f"https://www.youtube.com/watch?v={song}" if song else
+                                                 found.recipe.get('genre') or ' and '.join(found.recipe['artists']))
         await self.queue_songs(interaction, songs, kind='radio', title=found.title, name=radio.name,
                                description=found.description, group=radio.group)
 
@@ -1799,13 +1808,23 @@ class Music(commands.Cog):
 
         return True
     @app_commands.command(name="radio", description="Plays songs of a genre, an artist, or like a song")
-    @app_commands.describe(song="A genre, an artist, a song name, or a YouTube song URL")
-    async def radio(self, interaction: discord.Interaction, song: str):
-        """Queue a song and similar ones."""
+    @app_commands.describe(song="A genre, artists, a song name or a YouTube link. Leave it out to pick from a list")
+    async def radio(self, interaction: discord.Interaction, song: str = ''):
+        """Queue a song and similar ones. Without a song, show what to pick from."""
+        if not song.strip():
+            return await radiomenu.show(self, interaction)
         if not interaction.user.voice:
             return await interaction.response.send_message(err('You need to be in a voice channel to play music!'), ephemeral=True)
         if await self.join(interaction):
             await self.queue_radio(interaction, song)
+
+    @radio.autocomplete('song')
+    async def radio_choices(self, interaction: discord.Interaction, current: str):
+        return [app_commands.Choice(name=label[:100], value=search) for label, _, search, _ in radiomenu.suggestions(self, interaction.guild.id)
+                if search and len(search) <= 100 and current.lower() in label.lower()][:25]
+
+    def name_of(self, song):
+        return song_name(song, 100)
 
     @app_commands.command(name="playlist", description="Plays a playlist, by its name or link")
     @app_commands.describe(name="A saved playlist, what to search for on YouTube, or a link to a YouTube playlist")
@@ -1967,6 +1986,24 @@ class Music(commands.Cog):
 
         embed = card('stop', "Stopped", "The queue is cleared. `/undo` brings it back.", meta(by(interaction, "Stopped")))
         await reply(interaction, embed)
+
+    @app_commands.command(name="leave", description="Sends me out of the voice channel")
+    @app_commands.guild_only()
+    async def leave(self, interaction: discord.Interaction):
+        """Leave voice. Typed only: voice control could mishear it."""
+        guild = interaction.guild
+        vc = guild.voice_client
+        if not vc:
+            return await interaction.response.send_message(err("I'm not in a voice channel."), ephemeral=True)
+        here = [member.id for member in vc.channel.members if not member.bot]
+        if here and interaction.user.id not in here:
+            return await interaction.response.send_message(err("People are listening. Join my voice channel first!"), ephemeral=True)
+        player = self.players.get(guild.id)
+        waiting = player and (player.current or player.loading or not player.queue.empty())
+        # First, as leaving can take longer than Discord waits for an answer
+        await reply(interaction, card('stop', f"Left {escape(vc.channel.name)}", waiting and "Next time I'm here, `/undo` brings the queue back.",
+                                      meta(by(interaction, "Asked"))))
+        await self.cleanup(guild, "I left the voice channel.")
 
     @app_commands.command(name="pause", description="Pauses the song")
     async def pause(self, interaction: discord.Interaction):
