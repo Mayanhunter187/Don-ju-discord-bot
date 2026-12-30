@@ -1945,6 +1945,24 @@ class Music(commands.Cog):
         embed = card('stop', "Stopped", "The queue is cleared. `/undo` brings it back.", meta(by(interaction, "Stopped")))
         await reply(interaction, embed)
 
+    @app_commands.command(name="leave", description="Sends me out of the voice channel")
+    @app_commands.guild_only()
+    async def leave(self, interaction: discord.Interaction):
+        """Leave voice. Typed only: voice control could mishear it."""
+        guild = interaction.guild
+        vc = guild.voice_client
+        if not vc:
+            return await interaction.response.send_message(err("I'm not in a voice channel."), ephemeral=True)
+        here = [member.id for member in vc.channel.members if not member.bot]
+        if here and interaction.user.id not in here:
+            return await interaction.response.send_message(err("People are listening. Join my voice channel first!"), ephemeral=True)
+        player = self.players.get(guild.id)
+        waiting = player and (player.current or player.loading or not player.queue.empty())
+        # First, as leaving can take longer than Discord waits for an answer
+        await reply(interaction, card('stop', f"Left {escape(vc.channel.name)}", waiting and "Next time I'm here, `/undo` brings the queue back.",
+                                      meta(by(interaction, "Asked"))))
+        await self.cleanup(guild, "I left the voice channel.")
+
     @app_commands.command(name="pause", description="Pauses the song")
     async def pause(self, interaction: discord.Interaction):
         player = await self.playing(interaction)

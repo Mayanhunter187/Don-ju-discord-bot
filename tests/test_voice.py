@@ -231,6 +231,27 @@ def test_seek_target(said, expected):
 def test_new_volume(said, now, expected):
     assert new_volume(said, now) == expected
 
+async def test_leave_is_typed_and_keeps_the_queue(room):
+    replies = []
+
+    async def answer(text=None, *, view=None, **kwargs):
+        replies.append(text or text_of(view))
+
+    def person(user_id):
+        return SimpleNamespace(guild=room.guild, user=SimpleNamespace(id=user_id, mention='<@1>'),
+                               response=SimpleNamespace(send_message=answer, is_done=lambda: False))
+
+    leave = music.Music.leave.callback
+    assert '/leave' in await say(room, "Don'Ju, leave") and room.guild.voice_client  # never by voice
+    await leave(room.music, person(77))
+    assert 'People are listening' in replies[-1] and room.guild.voice_client
+    await leave(room.music, person(ME))
+    assert 'Left General' in replies[-1] and '/undo' in replies[-1]
+    assert not room.guild.voice_client and not room.music.players
+    assert [s['id'] for s in room.music.left_queues[9][0]] == ['now', 'a', 'b', 'c', 'd']
+    await leave(room.music, person(ME))
+    assert 'not in a voice channel' in replies[-1]
+
 def test_pick_item_from_an_empty_queue():
     assert pick_item([], "number one") is None
 
