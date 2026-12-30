@@ -31,7 +31,7 @@ Songs longer than 10 minutes are refused. Playlists have to be public or unliste
 a link to a song inside a playlist (`watch?v=...&list=...`) plays just that song.
 
 What's playing is one message, the player card, with buttons for most of the above.
-It updates itself and moves down when a new song starts.
+A new song gets a new one, and the old one is removed.
 
 The bot leaves the voice channel after 5 minutes with nothing playing, or with nobody
 there even if something is.

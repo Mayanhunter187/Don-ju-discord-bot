@@ -27,7 +27,7 @@ from genres import find_genre, without_genre
 from phrases import new_volume, seek_target, skip_count
 from playercard import PlayerButtons, player_rows
 from stats import Stats
-from style import NO_MENTIONS, card, decorate, err, icon, meta, panel, progress_bar
+from style import NO_MENTIONS, card, decorate, err, icon, meta, panel
 
 log = logging.getLogger(__name__)
 
@@ -509,6 +509,8 @@ class MusicPlayer:
         self.cut = False  # the song was ended on purpose, so it isn't repeated
         self.remember = True  # put the song in the history when it ends
         self.history = []  # songs that were played, for /back
+        self.note_timer = None
+        self.card_about = None  # what the card shows; something else gets a new card
         self.dropped = []  # what the last skip, stop, clear or remove took out, for /undo
         self.active_at = time.monotonic()  # when it was last playing to someone
         self.save_task = None  # Saves state every 10s while a song plays
@@ -620,15 +622,13 @@ class MusicPlayer:
                 # Partway in, it's still the song the card shows
                 await self.show_card(repost=not start_at)
 
-                # Save the queue and position every 10 seconds, and move the card's progress bar
+                # Save the queue and position every 10 seconds
                 async def periodic_save(source=source):
-                    for turn in itertools.count(1):
+                    while True:
                         await asyncio.sleep(10)
                         if self.current is not source:
                             break
                         self.music.save_state()
-                        if turn % 2 == 0 and not self.paused:
-                            await self.show_card()
 
                 # A skip within 10s would otherwise leave the old loop running too
                 if self.save_task:
@@ -669,6 +669,9 @@ class MusicPlayer:
         """Show what someone just did on the player card."""
         self.note = (note, time.monotonic())
         self.refresh()
+        if self.note_timer:
+            self.note_timer.cancel()
+        self.note_timer = asyncio.get_running_loop().call_later(NOTE_SECONDS + 1, self.refresh)  # takes it off again
 
     def refresh(self):
         """Update the player card shortly, once for several changes in a row."""
@@ -681,13 +684,21 @@ class MusicPlayer:
             self.refresh_task = self.bot.loop.create_task(update())
 
     async def show_card(self, repost=False):
-        """Update the player card. repost: move it down to the end of the chat."""
+        """Show how things are now. A new song, or none, gets a new card in place of the old one.
+
+        repost: a new card even for the same song.
+        """
         async with self.card_lock:
             embed, rows = self.music.player_card(self)
             view = panel(embed, *rows)
             old = self.card
+            song = self.current.data if self.current else self.loading
+            about = (bool(self.current), song.get('id') if song else None)
+            # Not known yet for a card from before a restart, which shows the same song
+            same = self.card_about in (None, about)
+            self.card_about = about
             try:
-                if old and (not repost or (old.channel == self.channel and self.channel.last_message_id == old.id)):
+                if old and same and not repost:
                     try:
                         await old.edit(view=view, allowed_mentions=NO_MENTIONS)
                         return
@@ -709,6 +720,8 @@ class MusicPlayer:
         for task in (self.task, self.save_task, self.refresh_task):
             if task:
                 task.cancel()
+        if self.note_timer:
+            self.note_timer.cancel()
         self.current = self.loading = None
         if self.card:
             with contextlib.suppress(discord.HTTPException):
@@ -1124,21 +1137,24 @@ class Music(commands.Cog):
                         "Say **\"Don'Ju, play\"** and a song name, or use `/play`." if listening else "Add something with `/play` or `/radio`.",
                         note), rows
 
-        bar = None
+        length = None
         if source.duration:
-            bar = (f"{progress_bar(player.position(), source.duration)}  "
-                   f"`{fmt_duration(min(player.position(), source.duration))} / {fmt_duration(source.duration)}`")
+            total = fmt_duration(source.duration)
+            # Discord counts this down by itself, so the card needs no updates for it
+            length = (f"At {fmt_duration(min(player.position(), source.duration))} of {total}" if player.paused else
+                      f"{total}  •  ends <t:{round(time.time() + source.duration - player.position())}:R>")
         waiting = player.queue._queue
         coming = [f"• {discord.utils.escape_markdown(shorten(song.get('title') or 'Unknown Title', 60))}"
                   for song in itertools.islice(waiting, UP_NEXT_SHOWN)]
         if coming:
             more = len(waiting) - len(coming)
-            coming = ['---', "**Up next**", *coming, more > 0 and f"-# and {more} more"]
+            coming = ["**Up next**", *coming, more > 0 and f"-# and {more} more"]
+        below = [line for line in (note, status, *coming) if line]
         queued = queued_by(source.data)
         return card('pause' if player.paused else 'play', "Paused" if player.paused else "Now playing",
-                    f"**{link(shorten(source.title, 100), source.webpage_url)}**", artist_line(source.data),
+                    f"**{link(shorten(source.title, 100), source.webpage_url)}**", artist_line(source.data), length,
                     song_stats(source.data, self.stats.plays(source.data.get('id'))), queued and f"-# {queued}",
-                    '---', bar, note, status, *coming, image=source.thumbnail), rows
+                    below and '---', *below, image=source.thumbnail), rows
 
     async def queue_song(self, interaction: discord.Interaction, query: str, front=False):
         """Look a song up by URL and add it to the guild's queue."""

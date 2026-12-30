@@ -1,4 +1,5 @@
 import asyncio
+import re
 import struct
 from types import SimpleNamespace
 
@@ -443,7 +444,7 @@ async def test_skip_a_playlist_or_everything(room):
 
 async def test_playing_and_queue(room):
     assert 'Now playing' in await say(room, "Don'Ju, what's playing?")
-    assert room.player.card.text.startswith('### ▶️ Now playing\n**[Now](u)**') and '`0:20 / 1:00`' in room.player.card.text
+    assert room.player.card.text.startswith('### ▶️ Now playing\n**[Now](u)**') and re.search(r'^1:00  •  ends <t:\d+:R>$', room.player.card.text, re.MULTILINE)
     text = await say(room, "Don'Ju, show the queue")
     assert 'Bee (2 songs)' in text and '5 songs' in text
 
@@ -607,7 +608,8 @@ async def test_pause_keeps_the_position(room):
     await say(room, "Don'Ju, pause")
     room.player.paused_at -= 5
     assert room.player.paused and room.player.position() == pytest.approx(15, abs=1)
-    assert '### ⏸️ Paused' in room.music.player_card(room.player)[0].description
+    text = room.music.player_card(room.player)[0].description
+    assert '### ⏸️ Paused' in text and 'At 0:15 of 1:00' in text and '<t:' not in text
     assert 'paused already' in await say(room, "Don'Ju, pause")
     await say(room, "Don'Ju, resume")
     assert not room.player.paused and room.player.position() == pytest.approx(15, abs=1)
@@ -746,13 +748,17 @@ async def test_the_loop_repeats_goes_back_and_seeks(room, monkeypatch):
 async def test_one_player_card(room):
     await room.player.show_card(repost=True)
     first = room.player.card
-    await room.player.show_card(repost=True)  # still the last message
-    assert room.player.card is first and len(room.channel.messages) == 1
     await room.channel.send('chat')
-    await room.player.show_card()
+    await room.player.show_card()  # a change while the song plays
     assert room.player.card is first
-    await room.player.show_card(repost=True)
-    assert room.player.card is not first and first.deleted
+    room.player.current = SimpleNamespace(data=song('next'), volume=1, title='Next', webpage_url='u', duration=60, thumbnail=None)
+    await room.player.show_card()
+    second = room.player.card
+    assert second is not first and first.deleted and 'Next' in second.text and room.channel.messages[-1] is second
+    playing, room.player.current = room.player.current, None
+    await room.player.show_card()
+    assert second.deleted and 'Nothing is playing' in room.player.card.text and len(room.channel.messages) == 2
+    room.player.current = playing
     room.player.say('⏭️ Skipped by <@1>')
     text = room.music.player_card(room.player)[0].description
     assert 'Skipped by <@1>' in text and '**Up next**\n• Song a\n• Song b\n• Song c\n-# and 1 more' in text and 'Volume' not in text
@@ -763,6 +769,17 @@ async def test_one_player_card(room):
     assert 'Nothing is playing' in embed.description and [b.name for row in rows for b in row] == ['listen']
     room.player.dropped = [song('x')]
     assert [b.name for row in room.music.player_card(room.player)[1] for b in row] == ['undo', 'listen']
+
+async def test_a_note_goes_off_the_card_again(room, monkeypatch):
+    monkeypatch.setattr(music, 'NOTE_SECONDS', -0.9)
+    refreshed = []
+    room.player.refresh = lambda: refreshed.append(1)
+    room.player.say('Skipped')
+    await wait_for(lambda: len(refreshed) == 2)
+    room.player.say('Skipped')
+    await room.player.close('Bye')
+    await asyncio.sleep(0.2)
+    assert len(refreshed) == 3
 
 def test_buttons_say_what_they_do(room):
     def labels():
@@ -1088,10 +1105,3 @@ async def test_icons_are_uploaded_once(monkeypatch):
     assert len(emojis) == len(style.LOOK)
     assert style.icon('skip').startswith('<:dj_skip_')
     assert style.decorate('📻 Bee').startswith('<:dj_radio_')
-
-@pytest.mark.parametrize('position, knob', [(0, 0), (50, 6), (100, 11), (400, 11)])
-def test_progress_bar(monkeypatch, position, knob):
-    monkeypatch.setattr(style, 'uploaded', {name: f'[{name}]' for name in style.LOOK})
-    parts = style.progress_bar(position, 100).strip('[]').split('][')
-    assert len(parts) == style.BAR_LENGTH
-    assert parts.index('bar_knob') == knob
