@@ -31,12 +31,11 @@ def cog(queued=(), playing=None):
     queue = asyncio.Queue()
     for video_id in queued:
         queue.put_nowait({'id': video_id})
-    player = types.SimpleNamespace(current=playing, queue=queue, loading=None, refresh=lambda: None, stops=[],
-                                   playback_start_time=None, paused_at=None, paused=False, volume=.5, repeat='off', card=None)
-    player.position = lambda: music.MusicPlayer.position(player)
-    player.put_front = lambda songs: music.MusicPlayer.put_front(player, songs)
+    player = object.__new__(music.MusicPlayer)
+    vars(player).update(current=playing, queue=queue, loading=None, refresh=lambda: None, stops=[], history=[], radio=None, dropped_radio=None,
+                        playback_start_time=None, paused_at=None, volume=.5, repeat='off', card=None, guild=types.SimpleNamespace(id=1))
     player.end_song = lambda **kwargs: player.stops.append(1)
-    music_cog.players = {1: player}
+    music_cog.players, music_cog.tastes = {1: player}, {}
     return music_cog
 
 
@@ -70,7 +69,7 @@ def test_trim_song_keeps_only_resume_fields():
 def test_music_cog_commands():
     names = {command.name for command in music.Music.__cog_app_commands__}
     assert names == {'play', 'playlist', 'radio', 'remove', 'skip', 'stop', 'queue', 'cache', 'stats', 'playing', 'pause', 'resume', 'back',
-                     'replay', 'seek', 'jump', 'shuffle', 'repeat', 'volume', 'clear', 'undo'}
+                     'replay', 'seek', 'jump', 'shuffle', 'repeat', 'volume', 'clear', 'undo', 'more', 'less'}
 
 
 def test_search_results_keep_youtube_order_with_cached_first():
@@ -131,8 +130,8 @@ def test_playlist_songs_skips_what_cannot_be_played():
 
 
 def test_playlist_songs_stops_at_the_limit():
-    songs, skipped = music.playlist_songs([entry(str(i)) for i in range(40)])
-    assert len(songs) == music.RADIO_MAX_SONGS
+    songs, skipped = music.playlist_songs([entry(str(i)) for i in range(140)])
+    assert len(songs) == music.POOL_MAX
     assert skipped == 0
     assert len(music.playlist_songs([entry(str(i)) for i in range(140)], music.PLAYLIST_MAX_SONGS)[0]) == 100
 
@@ -586,9 +585,11 @@ async def test_a_genre_radio_prefers_what_the_mixes_share(monkeypatch):
     interaction = FakeInteraction()
     await music_cog.queue_radio(interaction, 'some reggae music')
     queued = [song['id'] for song in music_cog.players[1].queue._queue]
-    assert len(queued) == music.RADIO_MAX_SONGS == len(set(queued))
-    assert {f's{i}' for i in range(20)} <= set(queued) and sum(song.startswith('same') for song in queued) == 2
-    assert 'Reggae radio added' in interaction.sent[0].description
+    assert len(queued) == music.BATCH
+    found = queued + [song['id'] for song in music_cog.players[1].radio.pool]
+    assert len(found) == len(set(found)) == music.POOL_MAX
+    assert {f's{i}' for i in range(20)} <= set(found) and sum(song.startswith('same') for song in found) == 2
+    assert 'Reggae radio' in interaction.sent[0].description
 
 
 async def test_a_playlist_by_name_takes_the_first_with_songs(monkeypatch):

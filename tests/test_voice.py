@@ -9,11 +9,12 @@ from nacl.secret import Aead
 import hearing
 import playercard
 import style
-from cogs import music, voice
+from cogs import music, playlists, voice
 from hearing import Listener
 from phrases import new_volume, parse_command, pick_item, seek_target, skip_count
 from speech import HINT, is_speech
 from tests.fakes import text_of
+from tests.test_stats import Store
 
 KEY = bytes(range(32))
 ME, OTHER = 1, 2
@@ -133,6 +134,16 @@ PCM = b'\x01\x00' * 2 * hearing.FRAME_SAMPLES
     ("Don'Ju, play slightly stupid and stick figure reggae playlists but make it like a radio",
      ('radio', 'slightly stupid and stick figure reggae playlists')),
     ("Don'Ju, make it like a radio.", ('radio', '')),
+    ("Don'Ju, make a playlist of what we play most.", ('makeplaylist', 'what we play most')),
+    ("Don'Ju, make me a reggae playlist.", ('makeplaylist', 'reggae')),
+    ("Don'Ju, save this as road trip.", ('saveplaylist', 'road trip')),
+    ("Don'Ju, show the playlists.", ('playlists', '')),
+    ("Don'Ju, play more stick figure.", ('more', 'stick figure')),
+    ("Don'Ju, less Sublime.", ('less', 'Sublime')),
+    ("Don'Ju, no more of this.", ('less', 'this')),
+    ("Don'Ju, play more than a feeling.", ('play', 'more than a feeling')),
+    ("Don'Ju, play No More Tears.", ('play', 'No More Tears')),
+    ("Don'Ju, play one more night.", ('play', 'one more night')),
     ("Don'Ju, play car radio.", ('play', 'car radio')),
     ("Don'Ju, play a song on the radio.", ('play', 'a song on the radio')),
     ("Don'Ju, play Radio Ga Ga.", ('play', 'Radio Ga Ga')),
@@ -373,7 +384,7 @@ def song(video_id, **extra):
 async def room(monkeypatch):
     """The real music cog, playing, with three items queued, and someone in the channel."""
     cog = object.__new__(music.Music)
-    cog.players, cog.voice_rooms, cog.voice_prefs, cog.left_queues = {}, {}, {}, {}
+    cog.players, cog.voice_rooms, cog.voice_prefs, cog.left_queues, cog.tastes = {}, {}, {}, {}, {}
     cog.stats = SimpleNamespace(plays=lambda song_id: 2)
     cog.save_state = lambda: None
     cog.prefetch_next = lambda player: None
@@ -382,10 +393,11 @@ async def room(monkeypatch):
         pass
 
     cog.set_default_status = default_status
-    bot = SimpleNamespace(get_cog=lambda name: {'Music': cog, 'Voice': spoken}[name],
+    bot = SimpleNamespace(get_cog=lambda name: {'Music': cog, 'Voice': spoken, 'Playlists': library}[name],
                           loop=SimpleNamespace(create_task=asyncio.ensure_future), voice_clients=[])
     cog.bot = bot
-    spoken = voice.Voice(bot)
+    cog.prefetch_tasks, cog.song_store = set(), Store()
+    spoken, library = voice.Voice(bot), playlists.Playlists(bot)
     spot = SimpleNamespace(id=5, name='General', members=[])
     guild = SimpleNamespace(id=9, name='Home', voice_client=VoiceClient(spot))
     guild.voice_client.guild = guild
@@ -427,7 +439,7 @@ async def test_skip_several(room):
     assert 'Skipped 3 songs' in said and 'queue is empty' in said
     assert room.queue() == []
 
-@pytest.mark.parametrize('said, count', [('all', 'all'), ('Everything', 'all'), ('radio', 'playlist'), ('', 1), ('3', 3), ('Two', 2), ('to', 2), ('couple', 2), ('twenty', 20), ('0', 1)])
+@pytest.mark.parametrize('said, count', [('all', 'all'), ('Everything', 'all'), ('radio', 'radio'), ('', 1), ('3', 3), ('Two', 2), ('to', 2), ('couple', 2), ('twenty', 20), ('0', 1)])
 def test_skip_count(said, count):
     assert skip_count(said) == count
 
@@ -506,7 +518,7 @@ async def test_voice_shows_who_queued_a_song(room, monkeypatch):
     monkeypatch.setattr(music, 'playlist_info', playlist_info)
     room.music.players[9].current.webpage_url = 'https://youtu.be/dQw4w9WgXcQ'
     said = await say(room, "Don'Ju, radio")
-    assert '**Me** used a voice command' in said and 'Radio added' in said and 'Songs like **' in said and '1 songs' not in said
+    assert '**Me** used a voice command' in said and '### 📻 Radio' in said and 'Songs like **' in said and '1 songs' not in said
     assert len(room.channel.messages) == 1
     assert room.music.players[9].queue._queue[-1]['by_voice'] is True
 
@@ -662,7 +674,7 @@ async def test_leaves_when_idle_or_alone(room, monkeypatch):
     await room.music.check_idle(room.player)
     assert room.guild.voice_client  # nobody there, but not for long
     assert await left() and not room.music.players  # playing to nobody
-    assert [s['id'] for s in room.music.left_queues[9]] == ['now', 'a', 'b', 'c', 'd']
+    assert [s['id'] for s in room.music.left_queues[9][0]] == ['now', 'a', 'b', 'c', 'd']
 
     members.insert(0, room.user)
     room.guild.voice_client = vc

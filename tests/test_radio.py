@@ -1,0 +1,386 @@
+import asyncio
+import json
+import types
+
+import pytest
+
+from cogs import music, playlists
+from phrases import parse_command
+from radio import BATCH, LOW, Radio, Taste
+from tests.test_voice import ME, room, say, song  # noqa: F401 (room is a fixture)
+
+def tune(video_id, artist, title=None):
+    return song(video_id, channel=artist, duration=200) | ({'title': title} if title else {})
+
+def ids(songs):
+    return [entry['id'] for entry in songs]
+
+def test_a_batch_is_five_in_order_with_few_by_one_artist():
+    radio = Radio({'genre': 'Reggae'}, '📻 Reggae')
+    assert radio.add([tune(f'a{i}', 'A') for i in range(4)] + [tune(f'x{i}', f'X{i}') for i in range(6)]) == 10
+    assert ids(radio.take(Taste())) == ['a0', 'a1', 'x0', 'x1', 'x2']
+    assert ids(radio.take(Taste())) == ['a2', 'a3', 'x3', 'x4', 'x5'] and not radio.pool
+    # A radio about them plays as many as it found, but never one twice
+    radio = Radio({'artists': ['A']}, '📻 A')
+    radio.add([tune(f'a{i}', 'A - Topic') for i in range(6)] + [tune('a0', 'A'), tune('again', 'A', 'A - Song a1 (Official Video)')])
+    assert ids(radio.take(Taste())) == ['a0', 'a1', 'a2', 'a3', 'a4'] and radio.add([tune('a0', 'A')]) == 0
+
+def test_taste_moves_songs_and_keeps_out_skipped_ones():
+    taste = Taste()
+    taste.dislike(tune('x0', 'X0'))
+    taste.like(tune('other', 'X4'))
+    radio = Radio({'genre': 'Reggae'}, 'r')
+    radio.add([tune(f'x{i}', f'X{i}') for i in range(6)] + [tune('more', 'X0')])
+    assert ids(radio.take(taste)) == ['x4', 'x1', 'x2', 'x3', 'x5']
+    taste.like(tune('x0', 'X0'))
+    assert not taste.never and not taste.artists.get('x0')
+    for _ in range(9):
+        taste.dislike(tune('x0', 'X0'))
+    assert taste.artists['x0'] == -3 and taste.never == ['x0']
+
+def test_a_radio_survives_a_restart_and_starts_over():
+    radio = Radio({'song': 's', 'seeds': ['s']}, 'r', requested_by='Me')
+    radio.add([tune(f'x{i}', f'X{i}') for i in range(12)])
+    first = radio.take(Taste())
+    radio.played(first[0])
+    kept = Radio.from_dict(json.loads(json.dumps(radio.to_dict())))
+    assert kept.to_dict() == radio.to_dict() and kept.group == first[0]['group'] and kept.good == ['x0']
+    kept.take(Taste())
+    kept.take(Taste())
+    assert not kept.pool and not kept.take(Taste())
+    kept.start_over()
+    assert ids(kept.take(Taste())) == ['x0', 'x1', 'x2', 'x3', 'x4']
+
+@pytest.fixture
+def on(room):  # noqa: F811
+    """A radio with plenty of songs, one playing and one waiting."""
+    room.player.queue._queue.clear()
+    radio = room.player.radio = Radio({'artists': ['Stick Figure'], 'seeds': ['seed']}, '📻 Stick Figure', requested_by='Me')
+    radio.add([tune(f's{i}', 'Stick Figure') if i % 2 else tune(f'u{i}', 'Sublime') for i in range(40)])
+    playing, waiting = radio.take(Taste(), 2)
+    room.player.current = types.SimpleNamespace(data=playing, volume=1, title='Now', webpage_url='u', duration=200, thumbnail=None)
+    room.player.playback_start_time = music.time.time() - 5
+    room.player.queue.put_nowait(waiting)
+    return room
+
+async def settle():
+    for _ in range(5):
+        await asyncio.sleep(0)
+
+async def test_five_more_when_few_are_left(on):
+    assert len(on.queue()) == LOW
+    on.music.keep_radio_going(on.player)
+    on.music.keep_radio_going(on.player)  # once is enough
+    await settle()
+    assert len(on.queue()) == LOW + BATCH
+    on.music.keep_radio_going(on.player)
+    await settle()
+    assert len(on.queue()) == LOW + BATCH and len(set(on.queue())) == LOW + BATCH
+
+async def test_it_looks_for_more_and_tries_again(on, monkeypatch):
+    monkeypatch.setattr(music, 'RADIO_WAIT', 0)
+    tries = []
+
+    async def more_songs(radio):
+        tries.append(1)
+        if len(tries) < 3:
+            raise RuntimeError('YouTube is down')
+        return [tune(f'n{i}', f'N{i}') for i in range(20)]
+
+    on.music.more_songs = more_songs
+    on.player.radio.pool = []
+    on.music.keep_radio_going(on.player)
+    await asyncio.sleep(0.05)
+    assert on.queue()[1:] == ['n0', 'n1', 'n2', 'n3', 'n4'] and not on.player.radio.filling
+
+async def test_nothing_new_plays_old_ones_again(on, monkeypatch):
+    monkeypatch.setattr(music, 'RADIO_WAIT', 0)
+
+    async def more_songs(radio):
+        return []
+
+    on.music.more_songs = more_songs
+    radio = on.player.radio
+    while radio.pool:
+        radio.take(Taste())
+    on.music.keep_radio_going(on.player)
+    await asyncio.sleep(0.05)
+    assert len(on.queue()) == LOW + BATCH
+
+async def test_requests_go_before_the_radio(on):
+    assert on.player.add([song('wish')]) == 1 and on.player.add([song('wish2')]) == 2
+    assert on.queue()[:2] == ['wish', 'wish2'] and len(on.queue()) == 3
+
+@pytest.mark.parametrize('said', ["stop the radio", "skip the playlist", "skip all", "stop", "clear the queue"])
+async def test_ending_it_and_undo(on, said):
+    radio = on.player.radio
+    await say(on, f"Don'Ju, {said}")
+    await settle()
+    assert on.player.radio is None and not on.queue()
+    await say(on, "Don'Ju, undo")
+    await settle()
+    assert on.player.radio is radio and len(on.queue()) >= 1
+
+async def test_stopping_the_radio_leaves_a_requested_song_on(on):
+    on.player.current.data = song('wish')
+    stopped = on.guild.voice_client.stopped
+    assert 'Stopped the radio' not in (said := await say(on, "Don'Ju, stop the radio")) and 'Skipped' in said
+    assert on.guild.voice_client.stopped == stopped and not on.queue() and on.player.radio is None
+
+async def test_an_early_skip_counts_and_a_late_one_does_not(on):
+    playing = on.player.current.data
+    await say(on, "Don'Ju, skip")
+    assert on.music.taste(9).never == [playing['id']]
+    await say(on, "Don'Ju, undo")
+    assert not on.music.taste(9).never
+    on.player.playback_start_time -= 60
+    await say(on, "Don'Ju, skip")
+    assert not on.music.taste(9).never and on.player.radio
+    await say(on, "Don'Ju, play it again")
+    assert on.music.taste(9).artists
+
+async def test_less_of_an_artist(on):
+    said = await say(on, "Don'Ju, less sub lime")
+    await settle()
+    assert 'Less Sublime' in said and len(on.queue()) == BATCH
+    assert not any(entry['channel'] == 'Sublime' for entry in [*on.player.queue._queue, *on.player.radio.pool])
+    on.player.radio = None
+    assert "no radio on" in await say(on, "Don'Ju, less Sublime")
+
+async def test_more_of_an_artist(on):
+    async def find_radio(what):
+        assert what == 'KBong'
+        return types.SimpleNamespace(recipe={'artists': ['KBong'], 'seeds': ['k0']}, name='KBong', songs=[tune(f'k{i}', 'KBong') for i in range(6)])
+
+    on.music.find_radio = find_radio
+    assert 'More KBong' in await say(on, "Don'Ju, play more KBong")
+    await settle()
+    assert on.queue() == ['k0', 'k1', 'k2', 'k3', 'k4']
+
+def test_like_whom():
+    assert music.like_whom('chill reggae like Stick Figure') == 'Stick Figure' and music.like_whom('songs like Badfish') == 'Badfish'
+    for title in ('Smells Like Teen Spirit', 'Like a Rolling Stone', 'Move like Jagger'):
+        assert music.like_whom(title) == title
+
+async def test_saving_and_playing_a_playlist(on, monkeypatch):
+    on.player.history = [dict(tune('old', 'A'), group=on.player.radio.group), tune('else', 'B')]
+    said = await say(on, "Don'Ju, save this as Road Trip")
+    assert 'Saved Road Trip' in said
+    [saved] = on.music.song_store.objects['playlists-9.json'].values()
+    assert ids(saved['songs']) == ['old', on.player.current.data['id'], *on.queue()] and saved['by'] == ME
+    assert set(saved['songs'][0]) <= {'id', 'title', 'webpage_url', 'duration', 'channel'}
+    assert '**Road Trip**' in await say(on, "Don'Ju, show the playlists")
+    on.player.radio = None
+    on.player.queue._queue.clear()
+
+    async def join(interaction):
+        return True
+
+    on.music.join = join
+    for way in ("play the playlist road trips", "play road trip"):
+        on.player.queue._queue.clear()
+        assert 'Playlist added' in await say(on, f"Don'Ju, {way}")
+        assert len(on.queue()) == 3
+
+async def test_only_the_maker_changes_or_deletes_a_playlist(on):
+    library = on.bot.get_cog('Playlists')
+    await library.save_as(types.SimpleNamespace(guild=on.guild, user=types.SimpleNamespace(id=5, display_name='Kai')), 'Mine', [tune('a', 'A')])
+    assert 'already has a playlist called that' in await say(on, "Don'Ju, save this as mine")
+    sent = []
+
+    async def send(content=None, **kwargs):
+        sent.append(content)
+
+    async def defer(**kwargs):
+        pass
+
+    def person(user_id, manages=False):
+        return types.SimpleNamespace(guild=on.guild, user=types.SimpleNamespace(id=user_id), permissions=types.SimpleNamespace(manage_guild=manages),
+                                     response=types.SimpleNamespace(defer=defer), followup=types.SimpleNamespace(send=send))
+
+    delete = library.deleteplaylist.callback
+    await delete(library, person(ME), 'Mine')
+    assert 'Only **Kai**' in sent[-1] and await library.load(9)
+    await delete(library, person(5), 'Mines')  # not a guess
+    assert "no playlist called that" in sent[-1]
+    await delete(library, person(ME, manages=True), 'Mine')
+    assert 'Deleted **Mine**' in sent[-1] and not await library.load(9)
+
+async def test_a_store_that_is_down_never_loses_playlists(on):
+    await say(on, "Don'Ju, save this as one")
+    on.music.song_store.up = False
+    assert "can't reach" in await say(on, "Don'Ju, save this as two")
+    assert "can't reach" in await say(on, "Don'Ju, show the playlists")
+    on.music.song_store.up = True
+    await say(on, "Don'Ju, save this as three")
+    assert set(on.music.song_store.objects['playlists-9.json']) == {'one', 'three'}
+
+async def test_making_a_playlist(on):
+    async def find_radio(what):
+        assert what == 'reggae'
+        return types.SimpleNamespace(recipe={'genre': 'Reggae'}, name='Reggae', songs=[tune(f'r{i}', f'R{i}') for i in range(40)])
+
+    on.music.find_radio = find_radio
+    assert 'Made Reggae' in await say(on, "Don'Ju, make a playlist of reggae")
+    assert len(on.music.song_store.objects['playlists-9.json']['reggae']['songs']) == playlists.MADE_SONGS
+
+    async def cached_info(video_id):
+        return tune(video_id, 'A') if video_id != 'gone' else None
+
+    on.music.cached_info = cached_info
+    on.music.tastes.clear()
+    on.music.stats = types.SimpleNamespace(saved={'songs': {'a': 3, 'b': 9, 'c': 1}}, songs=playlists.Counter(d=5), other_songs=playlists.Counter(gone=20, e=2, a=4))
+    assert 'Made Most played' in await say(on, "Don'Ju, make a playlist of what we play most")
+    assert ids(on.music.song_store.objects['playlists-9.json']['mostplayed']['songs']) == ['b', 'a', 'd', 'e', 'c']
+
+@pytest.mark.parametrize('what, most', [('what we play most', True), ('our favorites', True), ('our most played songs', True), ('the top songs', True), ('what we listen to the most', True),
+                                        ('Taylor Swift top songs', False), ('my favorite Queen songs', False),
+                                        ('reggae', False), ('Stick Figure', False)])
+def test_most_played(what, most):
+    assert bool(playlists.MOST_PLAYED.fullmatch(what)) == most
+
+def test_steering_is_not_a_song_title():
+    assert parse_command("Don'Ju, play more like this") == ('radio', '')
+
+async def test_the_radio_and_taste_are_saved(on):
+    saved = {}
+    del on.music.save_state
+    on.music.frozen, on.music.store = False, types.SimpleNamespace(save=saved.update)
+    on.player.guild.voice_client.channel.id = 5
+    on.music.taste(9).dislike(tune('x', 'X'))
+    on.music.save_state()
+    state = json.loads(json.dumps(saved))['9']
+    assert Radio.from_dict(state['radio']).group == on.player.radio.group and Taste.from_dict(state['taste']).never == ['x']
+    assert state['queue'][0]['channel']
+
+async def test_requests_are_not_starved_after_a_shuffle(on):
+    radio_song = on.player.queue._queue[0]
+    on.player.queue._queue.append(song('wish'))
+    assert on.player.add([song('wish2')]) == 3
+    on.music.keep_radio_going(on.player)
+    await settle()
+    assert on.queue()[:3] == [radio_song['id'], 'wish', 'wish2'] and len(on.queue()) == 3 + BATCH
+
+async def test_stop_the_radio_leaves_the_playlist_on_top_of_it(on):
+    on.player.current.data = song('mine', group='p', group_name='P')
+    on.player.add([song('mine2', group='p', group_name='P')])
+    await say(on, "Don'Ju, stop the radio")
+    assert on.player.radio is None and on.queue() == ['mine2']
+
+async def test_skipping_while_it_looks_for_more(on):
+    gate = asyncio.Event()
+
+    async def more_songs(radio):
+        await gate.wait()
+        return [tune(f'n{i}', f'N{i}') for i in range(20)]
+
+    on.music.more_songs = more_songs
+    on.player.radio.pool = on.player.radio.pool[:6]
+    on.music.keep_radio_going(on.player)
+    await settle()
+    on.music.drop(on.player, on.player.from_radio())
+    on.music.changed(on.player)
+    gate.set()
+    await settle()
+    await settle()
+    assert len(on.queue()) == BATCH
+
+async def test_it_waits_before_trying_again_when_there_is_nothing(on, monkeypatch):
+    monkeypatch.setattr(music, 'RADIO_WAIT', 0)
+    tries = []
+
+    async def more_songs(radio):
+        tries.append(1)
+        raise RuntimeError('down')
+
+    on.music.more_songs = more_songs
+    on.player.radio.pool, on.player.radio.past = [], []
+    on.player.queue._queue.clear()
+    on.music.keep_radio_going(on.player)
+    await asyncio.sleep(0.05)
+    before = len(tries)
+    on.music.keep_radio_going(on.player)
+    await asyncio.sleep(0.05)
+    assert len(tries) == before and not on.player.radio.filling
+    on.player.radio.retry_at = 0
+    on.music.keep_radio_going(on.player)
+    await asyncio.sleep(0.05)
+    assert len(tries) > before
+
+async def test_a_radio_whose_songs_fail_gives_up(on):
+    for _ in range(music.RADIO_FAILURES - 1):
+        await on.player.failed()
+    assert on.player.radio
+    await on.player.failed()
+    assert on.player.radio is None and not on.queue()
+
+async def test_more_of_a_genre_comes_first_even_if_it_was_found_before(on):
+    radio = on.player.radio
+    late = radio.pool[-3:]
+
+    async def find_radio(what):
+        return types.SimpleNamespace(recipe={'genre': 'Dub'}, name='Dub', songs=[*late, tune('d1', 'D1'), tune('d2', 'D2')])
+
+    on.music.find_radio = find_radio
+    await say(on, "Don'Ju, play more dub")
+    await settle()
+    assert set(on.queue()) == {*ids(late), 'd1', 'd2'}
+
+@pytest.mark.parametrize('said', ["less of this song", "no more of this"])
+async def test_this_is_the_artist_that_is_on(on, said):
+    on.player.current.data['channel'] = 'KBong'
+    assert 'Less KBong' in await say(on, f"Don'Ju, {said}")
+
+async def test_less_of_a_genre_says_it_cannot(on):
+    assert "only leave out artists" in await say(on, "Don'Ju, less dubstep")
+
+async def test_steering_while_the_queue_repeats(on):
+    on.player.repeat = 'queue'
+    on.player.queue._queue.clear()
+    on.player.queue._queue.extend(dict(tune(name, artist), group=on.player.radio.group) for name, artist in (('q1', 'Sublime'), ('q2', 'KBong')))
+    await say(on, "Don'Ju, less Sublime")
+    await settle()
+    assert on.queue() == ['q2']
+
+def test_heard_songs_leave_the_pool_and_old_state_loads():
+    radio = Radio.from_dict({'recipe': {'genre': 'Reggae'}, 'name': 'r', 'from_the_future': 1})
+    radio.add([tune('a', 'A'), tune('b', 'B')])
+    radio.hear([tune('a', 'A')])
+    assert ids(radio.pool) == ['b']
+    taste = Taste.from_dict({'never': ['x'], 'other': 1})
+    for i in range(300):
+        taste.count({'id': 'top'})
+        taste.count({'id': str(i)})
+    assert taste.never == ['x'] and taste.plays['top'] == 300 and len(taste.plays) == 200
+
+async def test_too_much_state_drops_what_can_be_found_again(on, monkeypatch):
+    saved = {}
+    del on.music.save_state
+    on.music.frozen, on.music.store = False, types.SimpleNamespace(save=saved.update)
+    on.player.guild.voice_client.channel.id = 5
+    monkeypatch.setattr(music, 'STATE_MAX', 3000)
+    on.music.save_state()
+    assert saved[9]['radio']['pool'] == [] and saved[9]['queue'] and on.player.radio.pool
+
+async def test_the_songs_played_most_here(on):
+    library = on.bot.get_cog('Playlists')
+
+    async def cached_info(video_id):
+        return tune(video_id, 'A')
+
+    on.music.cached_info = cached_info
+    on.music.stats = types.SimpleNamespace(saved={'songs': {'else': 99}}, songs=playlists.Counter(), other_songs=playlists.Counter())
+    on.music.taste(9).plays = {'a': 1, 'b': 5, 'c': 2, 'd': 2, 'e': 2}
+    assert ids(await library.most_played(9))[0] == 'b'
+
+async def test_names_with_other_numbers_or_markdown(on):
+    library = on.bot.get_cog('Playlists')
+    who = types.SimpleNamespace(guild=on.guild, user=types.SimpleNamespace(id=5, display_name='Kai'))
+    assert await library.save_as(who, '80s [rock](http://x.co)', [tune('a', 'A')]) == '80s rockhttp://x.co'
+    await library.save_as(who, '80s rock', [tune('a', 'A')])
+    assert await library.find(9, '80 s rocks') and not await library.find(9, '90s rock')
+
+async def test_clear_ends_a_radio_with_nothing_waiting(on):
+    on.player.queue._queue.clear()
+    await say(on, "Don'Ju, clear the queue")
+    assert on.player.radio is None

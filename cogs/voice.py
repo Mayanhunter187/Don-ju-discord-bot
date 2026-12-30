@@ -46,6 +46,13 @@ GUIDE = (
     "• **play the playlist** and a name\n"
     "• **radio** and a genre, an artist or a song name, or **play some reggae**\n"
     "• **more like this** for songs like the one playing\n"
+    "\n**Radio**\n"
+    "• It keeps going. **stop the radio** ends it\n"
+    "• **more** or **less** and an artist or genre\n"
+    "\n**Your own playlists**\n"
+    "• **make a playlist of** a genre, artists or **what we play most**\n"
+    "• **save this as** and a name, then **play the playlist** and that name\n"
+    "• **show the playlists**\n"
     "\n**Control**\n"
     "• **pause**, **resume**, **back**, **play it again**\n"
     "• **skip**, **skip 3**, **skip the playlist**, **skip all**\n"
@@ -151,6 +158,10 @@ class Voice(commands.Cog):
     @property
     def music(self):
         return self.bot.get_cog('Music')
+
+    @property
+    def library(self):
+        return self.bot.get_cog('Playlists')
 
     def spawn(self, coroutine):
         task = asyncio.create_task(coroutine)
@@ -419,10 +430,19 @@ class Voice(commands.Cog):
                 await with_argument[name].callback(music, interaction, argument)
             elif name == 'volume':
                 await music.change_volume(interaction, argument)
-            elif name in ('play', 'playnext', 'random', 'radio', 'playlist'):
+            elif name in ('play', 'playnext', 'random', 'radio', 'playlist', 'makeplaylist', 'more'):
                 async with self.adding.setdefault(interaction.guild.id, asyncio.Lock()):
                     if name == 'play':
-                        await music.play_first(interaction, argument)
+                        # "play road trip" is their own playlist if they have one called that
+                        saved = await self.library.find(interaction.guild.id, argument, 0.9) if self.library else None
+                        if saved:
+                            await self.library.play(interaction, saved)
+                        else:
+                            await music.play_first(interaction, argument)
+                    elif name == 'more':
+                        await music.more.callback(music, interaction, argument)
+                    elif name == 'makeplaylist' and self.library:
+                        await self.library.makeplaylist.callback(self.library, interaction, argument)
                     elif name == 'playnext':
                         await music.play_first(interaction, argument, front=True)
                     elif name == 'playlist':
@@ -433,6 +453,12 @@ class Voice(commands.Cog):
                         await music.radio.callback(music, interaction, argument)
                     else:
                         await self.radio_from_current(interaction)
+            elif name == 'less':
+                await music.less.callback(music, interaction, argument)
+            elif name == 'saveplaylist' and self.library:
+                await self.library.save.callback(self.library, interaction, argument)
+            elif name == 'playlists' and self.library:
+                await self.library.playlists.callback(self.library, interaction)
             elif name in ('remove', 'jump'):
                 await self.pick(interaction, argument, music.remove if name == 'remove' else music.jump)
             elif name == 'unlisten':

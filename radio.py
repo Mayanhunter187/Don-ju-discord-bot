@@ -1,0 +1,186 @@
+"""A radio that keeps going: which songs it plays next, and what it learned from skips.
+
+It hands out a few songs at a time, so what people say about one batch shapes the next.
+Nothing here talks to Discord or YouTube; the music cog finds the songs.
+"""
+import re
+import uuid
+from collections import Counter
+
+BATCH = 5  # songs queued at a time
+LOW = 1  # get more when this few of them are waiting
+POOL_MAX = 60  # found, not played yet
+PAST_MAX = 60  # played, to go back to when YouTube has nothing new
+HEARD_MAX = 400
+SAME_ARTIST = 2  # songs in a batch by an artist the radio isn't about
+WEIGHT = 6  # places in the pool one like or dislike is worth
+TASTE_MAX = 3
+PLAYS_KEPT = 200
+RETRY_SECONDS = 60  # after YouTube gave nothing
+ARTISTS_KEPT = 200
+SONG_KEYS = ('id', 'title', 'webpage_url', 'duration', 'channel')
+
+def plain(text):
+    """Letters and digits only, so "bass nectar" is "Bassnectar"."""
+    return re.sub(r'[\W_]+', '', text or '').lower()
+
+def artist_of(song):
+    return (song.get('channel') or song.get('uploader') or '').removesuffix(' - Topic')
+
+def title_key(song):
+    """The same for another upload of a song: without the artist in front and "(Official Video)"."""
+    title = plain(re.sub(r'[(\[].*?[)\]]', '', song.get('title') or ''))
+    return title.removeprefix(plain(artist_of(song))) or title or song.get('id')
+
+def about(song, name):
+    """Whether a song is by an artist, going by its channel or title."""
+    name = plain(name)
+    return bool(name) and (plain(artist_of(song)) == name or (len(name) > 3 and name in plain(song.get('title'))))
+
+def keep(song):
+    return {key: song[key] for key in SONG_KEYS if song.get(key) is not None}
+
+
+class Taste:
+    """What a server likes, from what people skip early and play again."""
+
+    def __init__(self, artists=None, never=(), plays=None):
+        self.plays = dict(plays or {})  # song id -> times played here
+        self.artists = dict(artists or {})  # plain name -> -3 to 3
+        self.never = list(never)  # songs skipped early
+
+    def _move(self, song, step):
+        artist = plain(artist_of(song))
+        if artist:
+            score = min(max(self.artists.pop(artist, 0) + step, -TASTE_MAX), TASTE_MAX)
+            if score:
+                self.artists[artist] = score
+            while len(self.artists) > ARTISTS_KEPT:
+                del self.artists[next(iter(self.artists))]
+
+    def like(self, song):
+        self._move(song, 1)
+        if song.get('id') in self.never:
+            self.never.remove(song['id'])
+
+    def dislike(self, song):
+        self._move(song, -1)
+        if song.get('id') and song['id'] not in self.never:
+            self.never = [*self.never, song['id']][-HEARD_MAX:]
+
+    def count(self, song):
+        if song.get('id'):
+            self.plays[song['id']] = self.plays.pop(song['id'], 0) + 1
+            if len(self.plays) > PLAYS_KEPT:  # the one played least, longest ago
+                del self.plays[min(self.plays, key=self.plays.get)]
+
+    def score(self, song):
+        return self.artists.get(plain(artist_of(song)), 0)
+
+    def to_dict(self):
+        return {'artists': self.artists, 'never': self.never, 'plays': self.plays}
+
+    @classmethod
+    def from_dict(cls, data):
+        return cls(data.get('artists'), data.get('never') or (), data.get('plays'))
+
+
+class Radio:
+    """One radio. The recipe says how to find more: a genre, or seed songs and maybe artists."""
+
+    SAVED = ('recipe', 'name', 'requested_by', 'by_voice', 'group', 'pool', 'past', 'heard', 'good', 'bias')
+
+    def __init__(self, recipe, name, *, requested_by=None, by_voice=False, group=None, pool=(), past=(), heard=(), good=(), bias=None):
+        self.recipe = recipe
+        self.name = name
+        self.requested_by = requested_by
+        self.by_voice = by_voice
+        self.group = group or uuid.uuid4().hex[:8]  # marks its songs in the queue
+        self.pool = list(pool)
+        self.past = list(past)
+        self.heard = list(heard)  # ids and titles, so nothing comes twice
+        self.good = list(good)  # songs played to the end; more is found from these
+        self.bias = dict(bias or {})  # artist -> 1 for more, -1 for less
+        self.filling = False
+        self.retry_at = 0
+
+    def to_dict(self):
+        return {key: getattr(self, key) for key in self.SAVED}
+
+    @classmethod
+    def from_dict(cls, data):
+        return cls(**{key: data[key] for key in cls.SAVED if key in data})  # another version may have saved it
+
+    def add(self, songs, front=False):
+        """Put songs in the pool that weren't played or found yet. Returns how many. front: also ones already in it."""
+        if front:
+            moved = {key for song in songs for key in (song['id'], title_key(song))}
+            self.pool = [song for song in self.pool if not {song['id'], title_key(song)} & moved]
+        known = {*self.heard, *(key for song in self.pool for key in (song['id'], title_key(song)))}
+        new = []
+        for song in songs:
+            keys = {song['id'], title_key(song)}
+            if not keys & known:
+                known |= keys
+                new.append(keep(song))
+        self.pool = ([*new, *self.pool] if front else [*self.pool, *new])[:POOL_MAX]
+        return len(new)
+
+    def hear(self, songs):
+        """These don't come (again)."""
+        keys = [key for song in songs for key in (song.get('id'), title_key(song)) if key]
+        self.heard = [*(key for key in self.heard if key not in keys), *keys][-HEARD_MAX:]
+        self.pool = [song for song in self.pool if song['id'] not in keys and title_key(song) not in keys]
+
+    def unwanted(self, song):
+        return any(way < 0 and about(song, name) for name, way in self.bias.items())
+
+    def take(self, taste, amount=BATCH, first=False):
+        """The next songs: in the order they were found, shifted by what people like. first: start with the first one."""
+        def place(entry):
+            index, song = entry
+            wanted = sum(way for name, way in self.bias.items() if about(song, name))
+            return index - WEIGHT * (taste.score(song) + wanted)
+
+        chosen = self.pool[:1] if first else []
+        fits = [song for _, song in sorted(enumerate(self.pool), key=place)
+                if song not in chosen and song['id'] not in taste.never and not self.unwanted(song)]
+        favourites = {plain(name) for name in [*self.recipe.get('artists', []), *(name for name, way in self.bias.items() if way > 0)]}
+        counts = Counter(plain(artist_of(song)) for song in chosen)
+        later = []
+        for song in fits:
+            artist = plain(artist_of(song))
+            if len(chosen) == amount:
+                break
+            if artist and artist not in favourites and counts[artist] >= SAME_ARTIST:
+                later.append(song)
+                continue
+            counts[artist] += 1
+            chosen.append(song)
+        chosen += later[:amount - len(chosen)]
+        ids = {song['id'] for song in chosen}
+        self.pool = [song for song in self.pool if song['id'] not in ids and song['id'] not in taste.never and not self.unwanted(song)]
+        self.hear(chosen)
+        self.past = [*self.past, *chosen][-PAST_MAX:]
+        return [dict(song, requested_by=self.requested_by, by_voice=self.by_voice, group=self.group, group_name=self.name) for song in chosen]
+
+    def start_over(self):
+        """YouTube has nothing new: the songs from longest ago may come again."""
+        old = self.past[:max(len(self.past) // 2, BATCH)]
+        self.past = self.past[len(old):]
+        again = {key for song in old for key in (song['id'], title_key(song))}
+        self.heard = [key for key in self.heard if key not in again]
+        self.add(old)
+
+    def played(self, song):
+        """A song that was played to the end is a good one to find more from."""
+        if song.get('id'):
+            self.good = [*(video_id for video_id in self.good if video_id != song['id']), song['id']][-10:]
+
+    def give_back(self, songs):
+        """Songs that were queued but not played go back in the pool."""
+        ids = {song['id'] for song in songs}
+        keys = ids | {title_key(song) for song in songs}
+        self.heard = [key for key in self.heard if key not in keys]
+        self.past = [song for song in self.past if song['id'] not in ids]
+        self.add(songs, front=True)

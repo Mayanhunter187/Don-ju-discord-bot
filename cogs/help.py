@@ -35,9 +35,10 @@ class Help(commands.Cog):
             # Playback Controls
             playback_cmds = [
                 ("play", "Play a song from YouTube (song or playlist URL, search, or `random` for a cached song)"),
-                ("radio", "Play a song and similar ones after it (URL or search)"),
+                ("radio", "Songs of a genre, artists or like a song. It keeps going"),
+                ("more", "Steer the radio towards an artist, or away with `/less`"),
                 ("playing", "Show the current song and its progress"),
-                ("playlist", "Play a playlist by its name or link"),
+                ("playlist", "Play a saved playlist, or one from YouTube"),
                 ("skip", "Skip a song, several, the playlist or all"),
                 ("pause", "Pause, and `/resume` to carry on"),
                 ("back", "Go back a song, or `/replay` this one"),
@@ -56,6 +57,8 @@ class Help(commands.Cog):
                 ("shuffle", "Mix up the queue"),
                 ("clear", "Empty the queue, but let the song finish"),
                 ("undo", "Bring back what was last skipped, stopped, cleared or removed"),
+                ("save", "Save what's on as a playlist, or `/makeplaylist` about something"),
+                ("playlists", "Show the saved playlists, or `/deleteplaylist` one you made"),
                 ("remove", "Remove a song, or a whole playlist or radio, from the queue"),
                 ("stats", "View listeners, songs played and songs cached, across every server")
             ]
