@@ -12,6 +12,8 @@ import json
 import re
 import random
 import time
+import weakref
+from urllib.parse import parse_qs, urlsplit
 
 import metrics
 import songstore
@@ -64,6 +66,11 @@ CACHE_TEMP_SUFFIXES = ('.part', '.ytdl', '.temp')
 # Songs longer than this are refused
 MAX_SONG_SECONDS = 600
 
+# A playlist adds at most this many songs. A few more entries are read, to make
+# up for the ones that can't be played.
+PLAYLIST_MAX_SONGS = 25
+PLAYLIST_READ_ENTRIES = 50
+
 # Fields of a song's info dict kept in the saved queue. The full dict is
 # hundreds of KB, too big for the ConfigMap the queue is saved to.
 STATE_SONG_KEYS = ('id', 'ext', 'title', 'webpage_url', 'duration', 'thumbnail',
@@ -109,6 +116,39 @@ def check_length(song):
     if duration and duration > MAX_SONG_SECONDS:
         raise ValueError(f"❌ **Song Too Long**: This video is {int(duration // 60)}m {int(duration % 60):02d}s, "
                          f"but the limit is {MAX_SONG_SECONDS // 60} minutes. Please choose a shorter song.")
+
+def is_playlist_url(url):
+    """True for a link to a YouTube playlist itself, not to a song inside one."""
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname or ''
+    except ValueError:
+        return False
+    return ((host == 'youtube.com' or host.endswith('.youtube.com'))
+            and parts.path.rstrip('/') == '/playlist' and bool(parse_qs(parts.query).get('list')))
+
+def playlist_songs(entries):
+    """The playable songs of a playlist, up to PLAYLIST_MAX_SONGS, and how many were passed over.
+
+    Private and deleted videos and live streams have no length. The songs hold
+    only what the playlist page shows; Music.resolve looks up the rest.
+    """
+    songs = []
+    skipped = 0
+    for entry in entries:
+        if len(songs) == PLAYLIST_MAX_SONGS:
+            break
+        duration = entry.get('duration')
+        if not entry.get('id') or not duration or duration > MAX_SONG_SECONDS:
+            skipped += 1
+            continue
+        songs.append({
+            'id': entry['id'],
+            'title': entry.get('title') or 'Unknown Title',
+            'webpage_url': f"https://www.youtube.com/watch?v={entry['id']}",
+            'duration': duration,
+        })
+    return songs, skipped
 
 def cache_stats():
     """Return (total bytes, number of songs) in the cache."""
@@ -169,6 +209,15 @@ def _run_ytdl(url, kwargs):
             data['entries'] = list(data['entries'])
         return data
 
+def _read_playlist(url):
+    # No cookies: with them, anyone could list the account's private playlists
+    opts = dict(ytdl_format_options, extract_flat='in_playlist', noplaylist=False,
+                playlistend=PLAYLIST_READ_ENTRIES, writeinfojson=False)
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        data = ydl.extract_info(url, download=False)
+        data['entries'] = [entry for entry in data.get('entries') or [] if entry]
+        return data
+
 def _download_from_info(info):
     with _ytdl() as ydl:
         ydl.process_ie_result(info, download=True)
@@ -195,6 +244,10 @@ async def extract_info(url, **kwargs):
     else:
         kind = 'extract'
     return await _in_slot(kind, _run_ytdl, url, kwargs)
+
+async def playlist_info(url):
+    """List a playlist's songs without looking each one up."""
+    return await _in_slot('playlist', _read_playlist, url)
 
 async def song_info(url):
     """Look a song up without downloading it."""
@@ -331,6 +384,9 @@ class MusicPlayer:
                 if self.save_task:
                     self.save_task.cancel()
                 self.save_task = self.bot.loop.create_task(periodic_save())
+
+                # Get the next song ready while this one plays
+                self.bot.get_cog("Music").prefetch_next(self)
             except Exception as e:
                 log.warning(f"Error starting playback: {e}")
                 await self.channel.send(f"Error starting playback: {e}")
@@ -394,6 +450,8 @@ class Music(commands.Cog):
         self.store_task = None
         self.frozen = False  # set on shutdown so the final saved state isn't overwritten
         self.song_store = songstore.SongStore.from_env()  # None when off
+        self.fetch_locks = weakref.WeakValueDictionary()  # video id -> lock, while in use
+        self.prefetch_tasks = set()  # keeps the tasks from being garbage collected
         self.cleanup_partial_files()
         metrics.QUEUE_LENGTH.set_function(lambda: sum(p.queue.qsize() for p in list(self.players.values())))
         metrics.VOICE_CONNECTIONS.set_function(lambda: len(self.bot.voice_clients))
@@ -420,6 +478,37 @@ class Music(commands.Cog):
         'cache' if it was already here, 'store' if it was copied from the shared
         song store, 'download' if it came from YouTube (it's then shared to the store).
         """
+        # The player may want a song that is still being prefetched; wait for it
+        # instead of downloading the same file twice
+        lock = self.fetch_locks.setdefault(info['id'], asyncio.Lock())
+        async with lock:
+            await self.resolve(info)
+            return await self._fetch_song(info)
+
+    async def cached_info(self, video_id):
+        """A song's info.json from here or the song store, or None."""
+        # Another replica or the other bot may have stored it already
+        if not os.path.exists(info_file(video_id)) and self.song_store:
+            await self.song_store.fetch(info_file(video_id), with_info=False)
+        if not os.path.exists(info_file(video_id)):
+            return None
+        data = read_info(video_id)
+        if not data:
+            log.warning(f"Failed to load cache for {video_id}")
+        return data
+
+    async def resolve(self, song):
+        """Fill in a song queued from a playlist, which has no file type or formats yet."""
+        if song.get('ext'):
+            return
+        data = await self.cached_info(song['id'])
+        if not data or not data.get('ext'):
+            data = await song_info(song['webpage_url'])
+        check_length(data)
+        # Keep who asked for it and where to resume
+        song.update({k: v for k, v in data.items() if k not in ('requested_by', '_resume_position')})
+
+    async def _fetch_song(self, info):
         filename = ytdl.prepare_filename(info)
         if os.path.exists(filename):
             # Mark as recently played so cache eviction keeps it, here and in the store
@@ -438,6 +527,14 @@ class Music(commands.Cog):
         if self.song_store:
             self.song_store.upload_later(filename)
         return 'download'
+
+    def prefetch_next(self, player):
+        """Start getting the next song in the queue ready, in the background."""
+        if player.queue.empty():
+            return
+        task = asyncio.create_task(self.prefetch(player.queue._queue[0]))
+        self.prefetch_tasks.add(task)
+        task.add_done_callback(self.prefetch_tasks.discard)
 
     async def prefetch(self, song):
         """Download a queued song before its turn comes."""
@@ -614,14 +711,7 @@ class Music(commands.Cog):
         data = None
         match = re.search(r'(?:v=|\/)([0-9A-Za-z_-]{11}).*', query)
         if match:
-            video_id = match.group(1)
-            # Another replica or the other bot may have stored it already
-            if not os.path.exists(info_file(video_id)) and self.song_store:
-                await self.song_store.fetch(info_file(video_id), with_info=False)
-            if os.path.exists(info_file(video_id)):
-                data = read_info(video_id)
-                if not data:
-                    log.warning(f"Failed to load cache for {video_id}")
+            data = await self.cached_info(match.group(1))
         is_cache_hit = bool(data)
 
         if is_cache_hit:
@@ -688,8 +778,57 @@ class Music(commands.Cog):
         except Exception as e:
             await interaction.edit_original_response(content=f"An error occurred: {e}")
 
-    @app_commands.command(name="play", description="Plays a song from YouTube")
-    @app_commands.describe(search="The YouTube URL or search query (use 'random' for a random cached song)")
+    async def queue_playlist(self, interaction: discord.Interaction, url: str):
+        """Add a playlist's songs to the guild's queue."""
+        await interaction.edit_original_response(content="📃 **Reading the playlist...**", view=None, embed=None)
+        try:
+            data = await playlist_info(url)
+        except Exception as e:
+            log.info(f"Could not read a playlist: {e}")
+            await interaction.edit_original_response(
+                content="❌ Couldn't read that playlist. It has to be public or unlisted, not private.")
+            return
+
+        songs, skipped = playlist_songs(data['entries'])
+        if not songs:
+            await interaction.edit_original_response(
+                content=f"❌ No playable songs in that playlist (the limit is {MAX_SONG_SECONDS // 60} minutes per song).")
+            return
+
+        player = self.get_player(interaction)
+        was_empty = player.queue.empty()
+        for song in songs:
+            song['requested_by'] = interaction.user.name
+            player.queue.put_nowait(song)
+        # A song already playing has nothing after it to prefetch until now
+        if player.current and was_empty:
+            self.prefetch_next(player)
+
+        embed = discord.Embed(
+            title="📃 Playlist Queued",
+            description=f"**{link(shorten(data.get('title') or 'Playlist', 200), data.get('webpage_url'))}**",
+            color=discord.Color.green()
+        )
+        total = data.get('playlist_count')
+        added = f"{len(songs)} of {total}" if total and total > len(songs) else str(len(songs))
+        embed.add_field(name="Songs Added", value=added, inline=True)
+        embed.add_field(name="Requested By", value=interaction.user.mention, inline=True)
+        notes = []
+        if len(songs) == PLAYLIST_MAX_SONGS:
+            notes.append(f"Up to {PLAYLIST_MAX_SONGS} songs per playlist")
+        if skipped:
+            notes.append(f"Skipped {skipped} unavailable or over {MAX_SONG_SECONDS // 60} minutes")
+        if notes:
+            embed.set_footer(text=" • ".join(notes))
+        await interaction.channel.send(embed=embed)
+
+        # The status message was only for the requester; remove it
+        with contextlib.suppress(discord.HTTPException):
+            await interaction.delete_original_response()
+        self.save_state()
+
+    @app_commands.command(name="play", description="Plays a song or playlist from YouTube")
+    @app_commands.describe(search="A YouTube song or playlist URL, or a search (use 'random' for a random cached song)")
     async def play(self, interaction: discord.Interaction, search: str):
         """Plays a song."""
         if not interaction.user.voice:
@@ -728,6 +867,10 @@ class Music(commands.Cog):
             connecting_embed.set_footer(text="✅ Connected! Ready to play")
             await interaction.followup.send(embed=connecting_embed, ephemeral=True)
             await interaction.user.voice.channel.connect()
+
+        if is_playlist_url(search):
+            await self.queue_playlist(interaction, search)
+            return
 
         # A URL is queued directly; anything else is a search
         if search.startswith(('http://', 'https://')):

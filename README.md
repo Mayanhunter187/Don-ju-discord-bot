@@ -7,7 +7,7 @@ downloaded once and cached on disk, and the queue survives restarts.
 
 | Command | What it does |
 |---|---|
-| `/play <url or search>` | Play a URL, or pick from the top five search results. `random` plays a cached song. |
+| `/play <url or search>` | Play a URL, or pick from the top five search results. A playlist URL adds its first 25 songs. `random` plays a cached song. |
 | `/playing` | Show the current song and its progress |
 | `/skip` | Skip to the next song |
 | `/stop` | Stop playback and clear the queue |
@@ -16,7 +16,8 @@ downloaded once and cached on disk, and the queue survives restarts.
 | `/sync` | Clear guild-specific commands (admin only) |
 | `/help` | List commands |
 
-Songs longer than 10 minutes are refused.
+Songs longer than 10 minutes are refused. Playlists have to be public or unlisted;
+a link to a song inside a playlist (`watch?v=...&list=...`) plays just that song.
 
 ## How it runs
 
