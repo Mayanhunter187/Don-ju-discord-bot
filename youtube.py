@@ -66,9 +66,12 @@ def _ytdl():
 
 def extract(url, kwargs):
     with _ytdl() as ydl:
-        # Search results can be a lazy generator; sanitize_info turns it into a
-        # list, and the rest into plain JSON types, while ydl is open
-        return ydl.sanitize_info(ydl.extract_info(url, **kwargs))
+        data = ydl.extract_info(url, **kwargs)
+        # Search results are lazy, and sanitize_info would turn them into a
+        # string; read them while ydl is open
+        if data and data.get('entries') is not None:
+            data['entries'] = [entry for entry in data['entries'] if entry]
+        return ydl.sanitize_info(data)
 
 
 def download(info):
