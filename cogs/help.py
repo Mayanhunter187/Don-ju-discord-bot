@@ -45,7 +45,8 @@ class Help(commands.Cog):
                 ("seek", "Move to another part of the song"),
                 ("volume", "Set how loud it is"),
                 ("repeat", "Repeat the song or the queue"),
-                ("stop", "Stop playback and clear the queue")
+                ("stop", "Stop playback and clear the queue"),
+                ("leave", "Send me out of the voice channel")
             ]
             playback_text = "\n".join([f"`/{cmd}` - {desc}" for cmd, desc in playback_cmds])
             embed.add_field(name=f"{icon('play')} Playing music", value=playback_text, inline=False)

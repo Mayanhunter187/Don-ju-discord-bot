@@ -22,6 +22,7 @@ downloaded once and cached on disk, and the queue survives restarts.
 | `/volume <0-200>` | Set how loud it is. 100 is normal. |
 | `/repeat [song, queue or off]` | Repeat the song or the whole queue |
 | `/stop` | Stop playback and clear the queue |
+| `/leave` | Send the bot out of the voice channel. `/undo` brings the queue back next time. Not by voice, so it can't happen by accident. |
 | `/undo` | Bring back what was last skipped, stopped, cleared or removed, or the queue from when the bot left |
 | `/queue` | Show the queue |
 | `/jump <item>` | Play something from the queue now, and keep the rest |

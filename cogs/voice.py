@@ -467,7 +467,7 @@ class Voice(commands.Cog):
                 await interaction.send(embed=notice)
             elif name == 'leave':
                 await interaction.send("I don't leave when told by voice, so it can't happen by accident. "
-                                       "I go by myself after 5 minutes without music or people.", ephemeral=True)
+                                       "`/leave` sends me away, and I go by myself after 5 minutes without music or people.", ephemeral=True)
             elif name == 'help':
                 await interaction.send(embed=card('mic', "What you can say", GUIDE), ephemeral=True, seconds=90)
             else:
