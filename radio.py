@@ -20,6 +20,8 @@ RADIOS_KEPT = 8
 RETRY_SECONDS = 60  # after YouTube gave nothing
 ARTISTS_KEPT = 200
 SONG_KEYS = ('id', 'title', 'webpage_url', 'duration', 'channel')
+FAMILIAR = 4  # songs they know to each new one, on someone's own radio
+APART = 20  # songs before one they know may come again there
 
 def plain(text):
     """Letters and digits only, so "bass nectar" is "Bassnectar"."""
@@ -40,6 +42,17 @@ def about(song, name):
 
 def keep(song):
     return {key: song[key] for key in SONG_KEYS if song.get(key) is not None}
+
+
+def with_new(songs):
+    """Songs someone knows with a new one after every few."""
+    known = [song for song in songs if not song.get('new')]
+    new = [song for song in songs if song.get('new')]
+    mixed = []
+    while known and new:
+        mixed += [*known[:FAMILIAR], new.pop(0)]
+        known = known[FAMILIAR:]
+    return mixed + known + new
 
 
 class Taste:
@@ -127,7 +140,8 @@ class Radio:
             keys = {song['id'], title_key(song)}
             if not keys & known:
                 known |= keys
-                new.append(keep(song))
+                # new: the person whose radio it is doesn't know it
+                new.append(keep(song) | ({'new': True} if song.get('new') else {}))
         self.pool = ([*new, *self.pool] if front else [*self.pool, *new])[:POOL_MAX]
         return len(new)
 
@@ -140,17 +154,26 @@ class Radio:
     def unwanted(self, song):
         return any(way < 0 and about(song, name) for name, way in self.bias.items())
 
-    def take(self, taste, amount=BATCH, first=False):
-        """The next songs: in the order they were found, shifted by what people like. first: start with the first one."""
+    def take(self, taste, amount=BATCH, first=False, ahead=()):
+        """The next songs: in the order they were found, shifted by what people like.
+
+        first: start with the first one. ahead: ids of songs that go before the others.
+        """
+        favourites = {plain(name) for name in [*self.recipe.get('artists', []), *(name for name, way in self.bias.items() if way > 0)]}
+
         def place(entry):
             index, song = entry
             wanted = sum(way for name, way in self.bias.items() if about(song, name))
-            return index - WEIGHT * (taste.score(song) + wanted)
+            liked = taste.score(song)
+            if plain(artist_of(song)) in favourites:
+                liked = max(liked, 0)  # someone asked for this artist
+            return song['id'] not in ahead, index - WEIGHT * (liked + wanted)
 
         chosen = self.pool[:1] if first else []
         fits = [song for _, song in sorted(enumerate(self.pool), key=place)
                 if song not in chosen and song['id'] not in taste.never and not self.unwanted(song)]
-        favourites = {plain(name) for name in [*self.recipe.get('artists', []), *(name for name, way in self.bias.items() if way > 0)]}
+        if 'person' in self.recipe and not ahead:
+            fits = with_new(fits)
         counts = Counter(plain(artist_of(song)) for song in chosen)
         later = []
         for song in fits:
@@ -167,6 +190,7 @@ class Radio:
         self.pool = [song for song in self.pool if song['id'] not in ids and song['id'] not in taste.never and not self.unwanted(song)]
         self.hear(chosen)
         self.past = [*self.past, *chosen][-PAST_MAX:]
+        chosen = [keep(song) for song in chosen]
         return [dict(song, requested_by=self.requested_by, by_voice=self.by_voice, group=self.group, group_name=self.name) for song in chosen]
 
     def start_over(self):
@@ -176,6 +200,17 @@ class Radio:
         again = {key for song in old for key in (song['id'], title_key(song))}
         self.heard = [key for key in self.heard if key not in again]
         self.add(old)
+
+    def add_favourites(self, songs):
+        """More for someone's own radio. Songs they know come again after a while, or only new ones would be left."""
+        lately = set(self.heard[-2 * APART:])  # an id and a title each
+        again = {key for song in songs if not song.get('new') for key in (song['id'], title_key(song))} - lately
+        self.heard = [key for key in self.heard if key not in again]
+        return self.add([song for song in songs if not song.get('new')], front=True) + self.add([song for song in songs if song.get('new')])
+
+    def runs_low(self, songs):
+        """Whether to look for more. Someone's own radio always needs a new song too."""
+        return len(self.pool) < songs or ('person' in self.recipe and not any(song.get('new') for song in self.pool))
 
     def put_last(self, ids):
         """These songs come after the others."""

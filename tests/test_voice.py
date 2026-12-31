@@ -15,6 +15,7 @@ from phrases import new_volume, parse_command, pick_item, seek_target, skip_coun
 from speech import HINT, is_speech
 from radio import Radio
 from tests.fakes import text_of
+from people import People
 from tests.test_stats import Store
 
 KEY = bytes(range(32))
@@ -477,6 +478,7 @@ async def room(monkeypatch):
                           loop=SimpleNamespace(create_task=asyncio.ensure_future), voice_clients=[])
     cog.bot = bot
     cog.prefetch_tasks, cog.song_store = set(), Store()
+    cog.people = People(cog.song_store)
     spoken, library = voice.Voice(bot), playlists.Playlists(bot)
     spot = SimpleNamespace(id=5, name='General', members=[])
     guild = SimpleNamespace(id=9, name='Home', voice_client=VoiceClient(spot))

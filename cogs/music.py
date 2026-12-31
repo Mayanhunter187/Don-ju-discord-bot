@@ -25,10 +25,12 @@ import metrics
 import songstore
 import youtube
 from genres import find_genre, without_genre
-from phrases import new_volume, seek_target, skip_count, song_numbers
+from people import ASKED, FINISHED, LESS, MORE, RADIO_MIN, REPLAYED, SKIPPED, People, unknown_to
+from phrases import MY_RADIO, new_volume, seek_target, skip_count, song_numbers
 from playercard import PlayerButtons, player_rows
 import radiomenu
-from radio import BATCH, LOW, POOL_MAX, RETRY_SECONDS, Radio, Taste, about, artist_of, plain
+import tastecard
+from radio import BATCH, FAMILIAR, LOW, POOL_MAX, RETRY_SECONDS, Radio, Taste, about, artist_of, plain
 from stats import Stats
 from style import NO_MENTIONS, card, decorate, err, escape, icon, meta, panel, progress_bar, reply
 
@@ -612,6 +614,9 @@ class MusicPlayer:
     def music(self):
         return self.bot.get_cog("Music")
 
+    disliked = None  # (user id, song, points) of the last song someone didn't like, for /undo
+    there = ()  # who was there when the song started
+
     def position(self):
         """How far into the song it is, in seconds."""
         if not self.playback_start_time:
@@ -734,9 +739,9 @@ class MusicPlayer:
                     self.music.stats.song_started(song.get('id'))
                     self.music.taste(self.guild.id).count(song)
                 self.failures = 0
+                self.there = self.music.here(self.guild)
                 if self.radio:
                     self.radio.hear([song])
-
 
                 # Partway in, it's still the song the card shows
                 await self.show_card(repost=not start_at)
@@ -770,6 +775,10 @@ class MusicPlayer:
                     self.next.set()  # Ensure we don't get stuck
 
             await self.next.wait()
+            try:
+                self.music.heard(self, song, self.position())
+            except Exception as e:
+                log.warning(f"Could not learn from a song: {e!r}")
             # Make sure the FFmpeg process is cleaned up
             try:
                 source.cleanup()
@@ -936,6 +945,7 @@ class Music(commands.Cog):
         self.fetch_locks = weakref.WeakValueDictionary()  # video id -> lock, while in use
         self.prefetch_tasks = set()  # keeps the tasks from being garbage collected
         self.stats = Stats(bot, self.song_store)
+        self.people = People(self.song_store)
         self.stats_task = None
         self.voice_rooms = {}  # guild id -> where voice control is on (cogs/voice.py)
         self.voice_prefs = {}  # guild id -> whether it should be on, who opted out, who was told
@@ -971,7 +981,13 @@ class Music(commands.Cog):
         self.frozen = True
         for player in self.players.values():
             player.task.cancel()
-        await asyncio.gather(self.store.flush(), *(self.leave_voice(vc) for vc in list(self.bot.voice_clients)))
+        await asyncio.gather(self.store.flush(), self.save_people(), *(self.leave_voice(vc) for vc in list(self.bot.voice_clients)))
+
+    async def save_people(self):
+        """What was learned in the last minute. The next replica doesn't wait long for it."""
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(3):
+                await self.people.save()
 
     async def leave_voice(self, vc):
         try:
@@ -1115,6 +1131,33 @@ class Music(commands.Cog):
 
     def taste(self, guild_id):
         return self.tastes.setdefault(guild_id, Taste())
+
+    def here(self, guild):
+        """The ids of the people who can hear the bot."""
+        vc = guild.voice_client
+        return [member.id for member in vc.channel.members if not member.bot
+                and not (getattr(member, 'voice', None) and getattr(member.voice, 'self_deaf', False))] if vc else []
+
+    def together(self, guild, radio=None):
+        """What the people in the call like, for picking a radio's songs."""
+        return self.people.together(self.taste(guild.id), self.here(guild), radio.recipe.get('person') if radio else None)
+
+    def heard(self, player, song, seconds):
+        """A song is over. If it wasn't cut off, whoever stayed for all of it liked it a little."""
+        # One that breaks off at once also ends without being cut
+        if player.cut or player.repeat == 'song' or seconds < (song.get('duration') or 0) / 2 or seconds < EARLY_SECONDS:
+            return
+        for user_id in set(self.here(player.guild)) & set(player.there):
+            self.people.feel(user_id, song, FINISHED)
+
+    def learn_dislike(self, interaction, player, song, points):
+        self.taste(interaction.guild.id).dislike(song)
+        self.people.feel(interaction.user.id, song, points)
+        player.disliked = interaction.user.id, song, points
+
+    async def every_minute(self):
+        await self.people.save()
+        await self.show_status()
 
     def save_state(self):
         """Save each guild's queue, the playing song first with how far into it we are."""
@@ -1282,7 +1325,7 @@ class Music(commands.Cog):
             self.state_loaded = True
             # During a handover this replica connects before it's in charge
             await self.bot.active.wait()
-            self.stats_task = asyncio.create_task(self.stats.run(self.show_status))
+            self.stats_task = asyncio.create_task(self.stats.run(self.every_minute))
             await self.load_state()
         elif self.bot.active.is_set():
             await self.show_status(again=True)
@@ -1359,8 +1402,8 @@ class Music(commands.Cog):
                     song_stats(source.data, self.stats.plays(source.data.get('id'))), queued and f"-# {queued}", player.radio and radio_line(player.radio),
                     below and '---', *below, image=source.thumbnail), rows
 
-    async def queue_song(self, interaction: discord.Interaction, query: str, front=False):
-        """Look a song up by URL and add it to the guild's queue."""
+    async def queue_song(self, interaction: discord.Interaction, query: str, front=False, wanted=True):
+        """Look a song up by URL and add it to the guild's queue. wanted: they chose this song."""
         # A song cached here or in the song store needs no YouTube lookup
         data = None
         match = re.search(r'(?:v=|\/)([0-9A-Za-z_-]{11}).*', query)
@@ -1428,6 +1471,8 @@ class Music(commands.Cog):
                 await interaction.edit_original_response(content=f"{icon('done')} Queued", embed=None, view=None)
 
             self.changed(player)
+            if wanted:
+                self.people.feel(interaction.user.id, data, ASKED)
         except ValueError as e:
             await interaction.edit_original_response(content=f"{e}")
         except Exception as e:
@@ -1477,7 +1522,7 @@ class Music(commands.Cog):
         """Start a radio. It takes the place of the one that's on."""
         await interaction.edit_original_response(content=f"{icon('tuning')} **Tuning the radio...**", view=None, embed=None)
         try:
-            found = await self.find_radio(search)
+            found = await (self.my_radio(interaction.user) if search.strip().lower() == MY_RADIO else self.find_radio(search))
         except ValueError as e:
             await interaction.edit_original_response(content=err(str(e)))
             return
@@ -1495,18 +1540,22 @@ class Music(commands.Cog):
         radio.hear([*(old for old in player.history if not (include_song and old.get('id') == song)), *playing])
         if not include_song:
             found.songs = [entry for entry in found.songs if entry['id'] != song]
-        if radio.add(found.songs) < BATCH:
+        if (radio.add_favourites if 'person' in found.recipe else radio.add)(found.songs) < BATCH:
             radio.heard.clear()
             radio.hear(playing)
             radio.add(found.songs)
-        songs = radio.take(self.taste(interaction.guild.id), first=bool(radio.pool) and radio.pool[0]['id'] == song)
+        await self.people.load(self.here(interaction.guild))
+        songs = radio.take(self.together(interaction.guild, radio), first=bool(radio.pool) and radio.pool[0]['id'] == song)
         if not songs:
             await interaction.edit_original_response(content=err("I couldn't find songs you'd like for that. Try something else."))
             return
         self.drop(player, player.from_radio())
         player.radio = radio
-        self.taste(interaction.guild.id).started(found.name, f"https://www.youtube.com/watch?v={song}" if song else
-                                                 found.recipe.get('genre') or ' and '.join(found.recipe['artists']))
+        if 'person' not in found.recipe:
+            self.taste(interaction.guild.id).started(found.name, f"https://www.youtube.com/watch?v={song}" if song else
+                                                     found.recipe.get('genre') or ' and '.join(found.recipe['artists']))
+        for liked in [found.seed] if song else [{'channel': artist} for artist in found.recipe.get('artists', [])]:
+            self.people.feel(interaction.user.id, liked, MORE)
         await self.queue_songs(interaction, songs, kind='radio', title=found.title, name=radio.name,
                                description=found.description, group=radio.group)
 
@@ -1545,8 +1594,27 @@ class Music(commands.Cog):
         seed = next((entry for entry in data['entries'] if entry.get('id') == video_id), {})
         songs.sort(key=lambda song: song['id'] != video_id)
         name = shorten(seed.get('title') or data.get('title') or 'that song', 200)
-        return SimpleNamespace(recipe={'song': video_id, 'seeds': [video_id]}, name=name, title="Radio", songs=songs,
+        own = next((song for song in songs if song['id'] == video_id), {'id': video_id, 'title': name})
+        return SimpleNamespace(recipe={'song': video_id, 'seeds': [video_id]}, name=name, title="Radio", songs=songs, seed=own,
                                description=f"Songs like **{link(name, f'https://www.youtube.com/watch?v={video_id}')}**")
+
+    async def my_radio(self, user):
+        """Songs someone likes, with a few new ones. ValueError says why there's no such radio."""
+        if not await self.people.load([user.id]):
+            raise ValueError(tastecard.STORE_DOWN)
+        if len(self.people.taste(user.id).top_songs()) < RADIO_MIN:
+            raise ValueError("I don't know what you like yet. Ask for a few songs first, and let the ones you like play to the end.")
+        name = discord.utils.escape_markdown(user.display_name)
+        return SimpleNamespace(recipe={'person': user.id, 'seeds': []}, name=f"{user.display_name}'s radio", title="Your own radio",
+                               songs=await self.songs_for(user.id), description=f"What **{name}** likes, with a few new songs")
+
+    async def songs_for(self, user_id, good=()):
+        """Someone's favourites in a new order, and new songs like them. good: ids of songs that went down well."""
+        taste = self.people.taste(user_id)
+        known = taste.favourites(POOL_MAX * FAMILIAR // (FAMILIAR + 1))
+        seeds = {song['id'] for song in known[:2]} | {*random.sample(good, min(1, len(good)))}
+        new = playlist_songs(entry for entry in take_turns(await self.mixes(seeds)) if playable(entry))[0]
+        return known + [dict(song, new=True) for song in unknown_to(taste, new)]
 
     async def mixes(self, video_ids):
         """What YouTube plays after each of these songs. Ones it has nothing for are left out."""
@@ -1590,6 +1658,9 @@ class Music(commands.Cog):
         recipe = radio.recipe
         if 'genre' in recipe:
             return await self.genre_songs(recipe['genre'])
+        if 'person' in recipe:
+            await self.people.load([recipe['person']])
+            return await self.songs_for(recipe['person'], radio.good)
         # One of the first songs too, so it doesn't drift off
         seeds = {*random.sample(radio.good, min(2, len(radio.good))), *random.sample(recipe['seeds'], min(1, len(recipe['seeds'])))}
         searches = asyncio.gather(*(extract_info(f"ytsearch25:{artist} songs", download=False, process=False)
@@ -1616,7 +1687,9 @@ class Music(commands.Cog):
         filled = False
         try:
             for attempt in range(RADIO_TRIES + 1):
-                if len(radio.pool) < BATCH:
+                await self.people.load(self.here(player.guild))
+                self.bring_back(radio)
+                if radio.runs_low(BATCH):
                     if attempt:
                         await asyncio.sleep(RADIO_WAIT)
                     await self.find_more(radio)
@@ -1624,7 +1697,7 @@ class Music(commands.Cog):
                     radio.start_over()
                 if player.radio is not radio:
                     return
-                if songs := radio.take(self.taste(player.guild.id)):
+                if songs := radio.take(self.together(player.guild, radio)):
                     for song in songs:
                         player.queue.put_nowait(song)
                     filled = True
@@ -1632,7 +1705,7 @@ class Music(commands.Cog):
                     player.refresh()
                     self.prefetch_next(player)
                     break
-            if len(radio.pool) < BATCH * 2:  # ready before they're needed
+            if radio.runs_low(BATCH * 2):  # ready before they're needed
                 await self.find_more(radio)
         except Exception as e:
             log.warning(f"The radio could not go on: {e!r}")
@@ -1643,9 +1716,15 @@ class Music(commands.Cog):
         if filled:  # they may have been skipped meanwhile
             self.keep_radio_going(player)
 
+    def bring_back(self, radio):
+        """What someone likes comes again on their own radio."""
+        if person := radio.recipe.get('person'):
+            radio.add_favourites(self.people.taste(person).favourites(FAMILIAR * 2))
+
     async def find_more(self, radio):
         try:
-            log.info(f"Found {radio.add(await self.more_songs(radio))} new songs for a radio")
+            add = radio.add_favourites if 'person' in radio.recipe else radio.add
+            log.info(f"Found {add(await self.more_songs(radio))} new songs for a radio")
         except Exception as e:
             log.info(f"Could not find more for a radio: {e!r}")
 
@@ -1683,9 +1762,12 @@ class Music(commands.Cog):
             return await interaction.edit_original_response(content=err("That radio has ended."))
         if song:
             self.taste(interaction.guild.id).like(song)
+            self.people.feel(interaction.user.id, song, MORE)
             radio.played(song)  # the ones after these are found from it too
             radio.bias = {other: way for other, way in radio.bias.items() if way > 0 or not about(song, other)}
         for artist in artists:
+            if not song:
+                self.people.feel(interaction.user.id, {'channel': artist}, MORE)
             radio.bias = {other: way for other, way in radio.bias.items() if plain(other) != plain(artist)} | {artist: 1}
         await self.steered(interaction, f"More {name}", None, self.retune(player, songs[:BATCH * 4]))
 
@@ -1713,13 +1795,15 @@ class Music(commands.Cog):
             return await interaction.response.send_message(err("I don't know whose song this is."), ephemeral=True)
         await interaction.response.defer(ephemeral=True)
         self.leave_off(radio, name)
+        if close:  # not whatever voice control made of it
+            self.people.feel(interaction.user.id, {'channel': name}, LESS)
         await self.steered(interaction, f"Less {shorten(name, 100)}", "I'll leave them off this radio.", self.retune(player))
 
     async def less_like_this(self, interaction, player, whole_artist):
         """Skip the song that's on, leave its artist off the radio, and play songs like it later."""
         radio, song = player.radio, player.current.data
         await interaction.response.defer(ephemeral=True)
-        self.taste(interaction.guild.id).dislike(song)
+        self.learn_dislike(interaction, player, song, LESS)
         artist = artist_of(song)
         # One bad song doesn't end a radio about its artist
         own = not whole_artist and any(about(song, name) for name in radio.recipe.get('artists', []))
@@ -1777,7 +1861,7 @@ class Music(commands.Cog):
         amount = BATCH if songs else 0
         if player.repeat != 'queue':
             amount = max(len(old), amount)
-        new = radio.take(self.taste(player.guild.id), amount) if amount else []
+        new = radio.take(self.together(player.guild, radio), amount, ahead={song['id'] for song in songs}) if amount else []
         for song in new:
             player.queue.put_nowait(song)
         self.changed(player)
@@ -1812,7 +1896,8 @@ class Music(commands.Cog):
             return await interaction.response.send_message(err('You need to be in a voice channel to play music!'), ephemeral=True)
 
         # "random": a song from this replica's cache
-        if search.lower() == 'random':
+        chosen = search.lower() != 'random'
+        if not chosen:
             cached = [video_id for video_id, _, _ in cached_audio() if os.path.exists(info_file(video_id))]
             random.shuffle(cached)
             info = next((info for info in map(read_info, cached) if info and info.get('webpage_url')), None)
@@ -1829,7 +1914,7 @@ class Music(commands.Cog):
 
         # A URL is queued directly; anything else is a search
         if search.startswith(('http://', 'https://')):
-            await self.queue_song(interaction, search)
+            await self.queue_song(interaction, search, **({} if chosen else {'wanted': False}))
             return
 
         embed = card('searching', "Searching YouTube", f"**{escape(shorten(search, 200))}**")
@@ -1928,6 +2013,10 @@ class Music(commands.Cog):
         return [app_commands.Choice(name=label[:100], value=search) for label, _, search, _ in radiomenu.suggestions(self, interaction.guild.id)
                 if search and len(search) <= 100 and current.lower() in label.lower()][:25]
 
+    @app_commands.command(name="mytaste", description="Shows only you what I learned you like, and forgets what you want")
+    async def mytaste(self, interaction: discord.Interaction):
+        await tastecard.show(self, interaction)
+
     def name_of(self, song):
         return song_name(song, 100)
 
@@ -1994,7 +2083,7 @@ class Music(commands.Cog):
         if several:
             player.end_radio(group)
         if learn:
-            self.taste(interaction.guild.id).dislike(current.data)
+            self.learn_dislike(interaction, player, current.data, SKIPPED)
         if ends:
             if not current:
                 player.loading = None
@@ -2145,6 +2234,7 @@ class Music(commands.Cog):
             return await interaction.response.send_message(err("There's no song to go back to."), ephemeral=True)
         song = player.history.pop()
         self.taste(interaction.guild.id).like(song)
+        self.people.feel(interaction.user.id, song, REPLAYED)
         player.put_front([song] + ([player.current.data] if player.current else []))
         if player.current:
             player.end_song(remember=False)
@@ -2166,6 +2256,7 @@ class Music(commands.Cog):
             return
         title = player.current.data
         self.taste(interaction.guild.id).like(title)
+        self.people.feel(interaction.user.id, title, REPLAYED)
         await self.move_to(player, 0)
         await reply(interaction, card(
             'resume', "From the start", *song_links([title]), meta(by(interaction, "Restarted"))))
@@ -2275,6 +2366,9 @@ class Music(commands.Cog):
         taste = self.taste(interaction.guild.id)
         if songs and songs[0].get('id') in taste.never:
             taste.like(songs[0])
+            if player.disliked and player.disliked[1].get('id') == songs[0]['id']:
+                self.people.take_back(*player.disliked)
+                player.disliked = None
         if player.dropped_radio and not player.radio:
             player.radio = player.dropped_radio
         player.dropped, player.dropped_radio = [], None

@@ -203,7 +203,7 @@ async def main():
             if elector and music and stop.is_set() and bot.start_task in pending:
                 # Keep playing until a standby has connected and has the song
                 music.save_state()
-                await asyncio.gather(music.store.flush(), music.stats.save())
+                await asyncio.gather(music.store.flush(), music.stats.save(), music.people.save())
                 ready = await elector.offer_handover()
                 log.info("Handing over" if ready else "No standby got ready in time, stopping anyway")
             bot.active.clear()

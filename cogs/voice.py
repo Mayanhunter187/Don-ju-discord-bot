@@ -19,7 +19,7 @@ from discord.ext import commands
 import metrics
 from cogs.music import find_songs, queue_choices, shorten
 from hearing import Listener
-from phrases import after_name, parse_command, pick_item, song_numbers
+from phrases import MY_RADIO, after_name, parse_command, pick_item, song_numbers
 from speech import Speech
 from style import LOOK, NO_MENTIONS, card, err, icon, panel, reply
 
@@ -47,6 +47,7 @@ GUIDE = (
     "• **radio** and a genre, an artist or a song name, or **play some reggae**\n"
     "• **more like this**, or **less like this**, which skips it too\n"
     "\n**Radio**\n"
+    "• **play my radio** for songs you like, with a few new ones\n"
     "• **start a radio** goes on from this song, or with the last radio\n"
     "• **change the radio to** and an artist or genre, **turn off the radio**\n"
     "• **more** and an artist or genre, **less** and an artist, or **less of this artist**\n"
@@ -432,7 +433,7 @@ class Voice(commands.Cog):
                 await with_argument[name].callback(music, interaction, argument)
             elif name == 'volume':
                 await music.change_volume(interaction, argument)
-            elif name in ('play', 'playnext', 'random', 'radio', 'playlist', 'makeplaylist', 'more'):
+            elif name in ('play', 'playnext', 'random', 'radio', 'myradio', 'playlist', 'makeplaylist', 'more'):
                 async with self.adding.setdefault(interaction.guild.id, asyncio.Lock()):
                     if name == 'play':
                         # "play road trip" is their own playlist if they have one called that
@@ -441,6 +442,17 @@ class Voice(commands.Cog):
                             await self.library.play(interaction, saved)
                         else:
                             await music.play_first(interaction, argument)
+                    elif name == 'myradio':
+                        # "play my mix" is a saved playlist if there's one called that
+                        # ("save this as my mix" keeps it as "mix")
+                        names = [argument, argument[3:]] if argument.lower() not in ('', MY_RADIO) and self.library else []
+                        saved = None
+                        for name in names:
+                            saved = saved or await self.library.find(interaction.guild.id, name, 0.9)
+                        if saved:
+                            await self.library.play(interaction, saved)
+                        else:
+                            await music.radio.callback(music, interaction, MY_RADIO)
                     elif name == 'more':
                         await music.more.callback(music, interaction, argument)
                     elif name == 'makeplaylist' and self.library:
@@ -470,6 +482,8 @@ class Voice(commands.Cog):
             elif name == 'leave':
                 await interaction.send("I don't leave when told by voice, so it can't happen by accident. "
                                        "`/leave` sends me away, and I go by myself after 5 minutes without music or people.", ephemeral=True)
+            elif name == 'taste':
+                await interaction.send("Everyone would see it here. Type `/mytaste`, and only you do.", ephemeral=True)
             elif name == 'help':
                 await interaction.send(embed=card('mic', "What you can say", GUIDE), ephemeral=True, seconds=90)
             else:

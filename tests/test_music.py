@@ -9,6 +9,7 @@ import pytest
 
 import youtube
 from cogs import music
+from people import People
 from tests.fakes import text_of
 
 
@@ -36,6 +37,7 @@ def cog(queued=(), playing=None):
                         playback_start_time=None, paused_at=None, volume=.5, repeat='off', card=None, guild=types.SimpleNamespace(id=1))
     player.end_song = lambda **kwargs: player.stops.append(1)
     music_cog.players, music_cog.tastes = {1: player}, {}
+    music_cog.people = People(None)
     return music_cog
 
 
@@ -69,7 +71,7 @@ def test_trim_song_keeps_only_resume_fields():
 def test_music_cog_commands():
     names = {command.name for command in music.Music.__cog_app_commands__}
     assert names == {'play', 'playlist', 'radio', 'remove', 'skip', 'stop', 'queue', 'cache', 'stats', 'playing', 'pause', 'resume', 'back',
-                     'replay', 'seek', 'jump', 'shuffle', 'repeat', 'volume', 'clear', 'undo', 'more', 'less', 'leave'}
+                     'replay', 'seek', 'jump', 'shuffle', 'repeat', 'volume', 'clear', 'undo', 'more', 'less', 'leave', 'mytaste'}
 
 
 def test_search_results_keep_youtube_order_with_cached_first():
@@ -211,8 +213,8 @@ async def test_a_too_long_song_is_not_downloaded(songs, monkeypatch):
 
 class FakeInteraction:
     def __init__(self):
-        self.guild = types.SimpleNamespace(id=1)
-        self.user = types.SimpleNamespace(name='me', display_name='me', mention='@me')
+        self.guild = types.SimpleNamespace(id=1, voice_client=None)
+        self.user = types.SimpleNamespace(id=1, name='me', display_name='me', mention='@me')
         self.channel = types.SimpleNamespace(send=self.send)
         self.sent = []
         self.status = None

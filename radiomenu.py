@@ -4,6 +4,7 @@ import logging
 import discord
 from discord import ui
 
+from phrases import MY_RADIO
 from radio import artist_of
 from style import err, escape, icon
 
@@ -15,7 +16,7 @@ MENU_SECONDS = 180
 def suggestions(music, guild_id):
     """(label, what it is, search, whether the song itself plays too) of each radio worth offering."""
     player = music.players.get(guild_id)
-    found = []
+    found = [("My radio", "Songs you like, with a few new ones", MY_RADIO, True)]
     if player and player.current:
         song = player.current.data
         found.append((music.name_of(song), "Like the song that's on", song.get('webpage_url'), False))

@@ -29,12 +29,21 @@ MORE_NUMBERS = r"(?:(?:\W+(?:to|through|thru|until|till|and)\W+|\s*[-–,&]\s*(?
 # What may follow "shuffle", "clear" and "undo"
 QUEUE_WORDS = r"(?:\W+(?:the|this|that|it|them|my|whole|entire|queue|cue|list|songs?|playlist|radio|music|everything|all|please))*"
 
+# What the radio command takes for the radio of whoever asks
+MY_RADIO = "my radio"
+MINE = r"(my\W+(?:own\W+)?(?:radio|music|mix|songs|favou?rites|favou?rite\W+(?:songs|music)))(?:\W+(?:station|please|now))*"
+
 # First match wins; a group is the command's argument
 RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
     ('radio', r"(?:play|make|do|turn)\W+(?:it|this|that)\W+(?:like|into|as)\W+(?:(?:a|the)\W+)?radio(?:\W+please)?"),
     # "play stick figure and slightly stoopid but make it like a radio"
     ('radio', r"(?:play|start|put on|make|create)\W+(?:(?:me|us)\W+)?(.+?)\W+(?:(?:but|and)\W+)?(?:(?:make|do|play|turn)\W+(?:it|that)\W+)?"
               r"(?:like|into|as)\W+(?:(?:a|the)\W+)?radio(?:\W+(?:station|please))*"),
+    ('myradio', r"(?:(?:play|start|put on|turn on|make)\W+)?(?:(?:me|us)\W+)?" + MINE + r"|"
+                r"(?:change|switch)\W+(?:(?:(?:the|this)\W+)?(?:radio|station|music|it)\W+)?to\W+" + MINE + r"|"
+                r"(?:play|put on)\W+(?:(?:me|some|something|songs?|music|stuff|the|what|anything)\W+)+(?:that\W+)?i(?:'d)?\W+(?:like|love|enjoy)(?:\W+please)?"),
+    ('taste', r"what(?:'s|\W+is)\W+my\W+(?:music\W+)?taste(?:\W+in\W+music)?|what(?:\W+(?:kind of\W+)?(?:music|songs|artists))?\W+do\W+i\W+like|"
+              r"(?:(?:show|open)\W+(?:me\W+)?)?my\W+(?:music\W+)?taste(?:\W+in\W+music)?"),
     ('stats', r"(?:(?:show|open)\W+(?:me\W+)?(?:the\W+)?)?(?:stats|statistics)"),
     ('unlisten', r"(?:(?:stop|quit)\W+listening|don't\W+listen)(?:\W+to\W+(me)\b)?.*"),
     # There's no leaving by voice; this only says so
@@ -60,7 +69,7 @@ RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
     ('shuffle', r"(?:shuffle|mix it up|mix up)" + QUEUE_WORDS),
     ('clear', r"(?:clear|empty)" + QUEUE_WORDS),
     ('undo', r"undo" + QUEUE_WORDS + r"|(?:bring|put)\W+(?:it|that|them|the songs?|the queue|the playlist|the radio)\W+back(?:\W+please)?"),
-    ('skip', r"(?:stop|end|kill|cancel|turn off|shut off)\W+(?:(?:the|this|that)\W+)?(playlist|radio)(?:\W+please)?|"
+    ('skip', r"(?:stop|end|kill|cancel|turn off|shut off)\W+(?:(?:the|this|that|my)\W+)?(playlist|radio)(?:\W+please)?|"
              r"turn\W+(?:the\W+)?(radio)\W+off(?:\W+please)?|(radio)\W+off"),
     ('playing', r"(?:what|which) (?:radio|station)\b.*|what's (?:this|the) radio.*"),
     # Only when they say it's about the radio: "switch to the next song" isn't
@@ -124,7 +133,7 @@ RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
 COMMON = ("skip", "skip all", "skip this song", "skip the playlist", "skip the radio", "skip everything", "pause", "resume",
           "go back", "previous song", "play it again", "shuffle", "shuffle the queue", "repeat this song", "repeat the queue",
           "stop repeating", "louder", "quieter", "volume up", "volume down", "undo", "bring it back", "show the queue",
-          "what's playing", "remove the playlist", "remove the radio", "more like this", "stop listening", "help")
+          "what's playing", "remove the playlist", "remove the radio", "more like this", "play my radio", "stop listening", "help")
 CLOSE_ENOUGH = 0.85
 
 NUMBERS = {word: n for n, words in enumerate((

@@ -455,9 +455,9 @@ async def test_the_menu_offers_the_song_the_artist_recent_ones_and_genres(on):
     on.music.taste(9).started('Reggae', 'Reggae')
     on.music.taste(9).started('Sublime', 'Sublime')
     offered = radiomenu.suggestions(on.music, 9)
-    assert [(label, what) for label, what, *_ in offered[:4]] == [
-        ('Lit - KBong', "Like the song that's on"), ('KBong', "The artist that's on"), ('Sublime', 'Played here before'), ('Reggae', 'Played here before')]
-    assert [label for label, *_ in offered].count('Reggae') == 1 and offered[0][2:] == ('u', False) and len(offered) <= 25
+    assert [(label, what) for label, what, *_ in offered[:5]] == [
+        ('My radio', 'Songs you like, with a few new ones'), ('Lit - KBong', "Like the song that's on"), ('KBong', "The artist that's on"), ('Sublime', 'Played here before'), ('Reggae', 'Played here before')]
+    assert [label for label, *_ in offered].count('Reggae') == 1 and offered[1][2:] == ('u', False) and len(offered) <= 25
 
 async def test_picking_from_the_menu_starts_it(on):
     asked, sent = [], []
@@ -477,7 +477,7 @@ async def test_picking_from_the_menu_starts_it(on):
     await music.Music.radio.callback(on.music, interaction)  # without a name
     [(content, menu, private)] = sent
     assert '**Stick Figure** is on' in content and private and menu.to_components()
-    menu.pick._values = ['0']
+    menu.pick._values = ['1']
     await menu.pick.callback(interaction)
     menu.pick._values = [str(len(menu.offered) - 1)]
     await menu.pick.callback(interaction)

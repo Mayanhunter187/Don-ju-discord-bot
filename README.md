@@ -8,8 +8,9 @@ downloaded once and cached on disk, and the queue survives restarts.
 | Command | What it does |
 |---|---|
 | `/play <url or search>` | Play a URL, or pick from the top five search results. A playlist URL adds its first 100 songs. `random` plays a cached song. |
-| `/radio [genre, artist, song or url]` | On its own, a menu with the song that's on, recent radios and genres. Songs of a genre (`genres.py`), of an artist or several mixed with similar ones, or like a song. All come from the Mixes YouTube makes. It queues 5 at a time and keeps going until `/skip playlist` or `/stop`. |
+| `/radio [genre, artist, song or url]` | `my radio` plays songs you like with a few new ones. On its own, a menu with the song that's on, recent radios and genres. Songs of a genre (`genres.py`), of an artist or several mixed with similar ones, or like a song. All come from the Mixes YouTube makes. It queues 5 at a time and keeps going until `/skip playlist` or `/stop`. |
 | `/more <artist, genre or this>`, `/less <artist or this>` | Steer the radio that's on. `this` goes by the song that's playing: more brings similar songs, less skips it, leaves its artist off and puts similar songs off. |
+| `/mytaste` | Show only you what the bot learned you like, take things off it, or start over |
 | `/playing` | Show the current song and its progress |
 | `/playlist <name or url>` | Play a saved playlist, or one from YouTube, up to 100 songs |
 | `/save <name>` | Save what's on as a playlist: for a radio also what it played |
@@ -40,7 +41,15 @@ A new song gets a new one, and the old one is removed.
 
 A radio learns (`radio.py`): a song skipped in its first 30 seconds isn't played by a radio
 again and counts against its artist, one that's replayed counts for them. This is kept per
-server. Songs people ask for go before the radio's. Saved playlists are kept per server in the
+server.
+
+It also learns what each person likes (`people.py`): asking for a song counts most, then
+replaying one, then being there when it plays to the end; skipping it early counts against it. Points fade
+by half in 60 days. A radio leans to what the people in the call share, and leaves out what
+one of them skipped. This is kept as one `taste-<user id>.json` per person in the song store,
+for both bots; `/mytaste` shows and clears it.
+
+Songs people ask for go before the radio's. Saved playlists are kept per server in the
 song store, which both bots share, so they need the store.
 
 The bot leaves the voice channel after 5 minutes with nothing playing, or with nobody
