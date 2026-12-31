@@ -8,14 +8,14 @@ downloaded once and cached on disk, and the queue survives restarts.
 | Command | What it does |
 |---|---|
 | `/play <url or search>` | Play a URL, or pick from the top five search results. A playlist URL adds its first 100 songs. `random` plays a cached song. |
-| `/radio <genre, artist, song or url>` | Songs of a genre (`genres.py`), of an artist or several mixed with similar ones, or like a song. All come from the Mixes YouTube makes. It queues 5 at a time and keeps going until `/skip playlist` or `/stop`. |
-| `/more <artist or genre>`, `/less <artist>` | Steer the radio that's on |
+| `/radio [genre, artist, song or url]` | On its own, a menu with the song that's on, recent radios and genres. Songs of a genre (`genres.py`), of an artist or several mixed with similar ones, or like a song. All come from the Mixes YouTube makes. It queues 5 at a time and keeps going until `/skip playlist` or `/stop`. |
+| `/more <artist, genre or this>`, `/less <artist or this>` | Steer the radio that's on. `this` goes by the song that's playing: more brings similar songs, less skips it, leaves its artist off and puts similar songs off. |
 | `/playing` | Show the current song and its progress |
 | `/playlist <name or url>` | Play a saved playlist, or one from YouTube, up to 100 songs |
 | `/save <name>` | Save what's on as a playlist: for a radio also what it played |
 | `/makeplaylist <about> [name]` | Make and save a playlist of about 25 songs about a genre, artists or a song, or "what we play most" |
 | `/playlists`, `/deleteplaylist <name>` | Show the saved playlists, or delete one you made |
-| `/skip [count]` | Skip to the next song. A number skips several, `playlist` the rest of the playlist or radio, `all` everything. |
+| `/skip [count]` | Skip to the next song. A number skips several, `song 3` or `5-10` skips those numbers on the card, `playlist` the rest of the playlist or radio, `all` everything. |
 | `/pause`, `/resume` | Pause the song, and carry on |
 | `/back`, `/replay` | Go back to the previous song, or start this one over |
 | `/seek <time>` | Move to a time (`1:30`), or by seconds (`+30`, `-30`) |
@@ -27,7 +27,7 @@ downloaded once and cached on disk, and the queue survives restarts.
 | `/queue` | Show the queue |
 | `/jump <item>` | Play something from the queue now, and keep the rest |
 | `/shuffle`, `/clear` | Mix up the queue, or empty it but let the song finish |
-| `/remove <item>` | Remove a song from the queue. A playlist or radio counts as one item; if one of its songs is playing, that is skipped too. |
+| `/remove <item>` | Remove songs from the queue, by number (`3`, `5-10`) or picked from the list, or a whole playlist or radio; if one of its songs is playing, that is skipped too. |
 | `/cache` | Show cache size and the largest cached songs |
 | `/sync` | Clear guild-specific commands (admin only) |
 | `/help` | List commands |

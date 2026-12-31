@@ -11,8 +11,9 @@ import playercard
 import style
 from cogs import music, playlists, voice
 from hearing import Listener
-from phrases import new_volume, parse_command, pick_item, seek_target, skip_count
+from phrases import new_volume, parse_command, pick_item, seek_target, skip_count, song_numbers
 from speech import HINT, is_speech
+from radio import Radio
 from tests.fakes import text_of
 from tests.test_stats import Store
 
@@ -97,8 +98,8 @@ PCM = b'\x01\x00' * 2 * hearing.FRAME_SAMPLES
     ("Don'Ju, play the radio", ('radio', '')),
     ("Don'Ju, radio this song", ('radio', '')),
     ("Don'Ju start a radio from this one", ('radio', '')),
-    ("Don'Ju, play more like this.", ('radio', '')),
-    ("Don'Ju more songs like this one please", ('radio', '')),
+    ("Don'Ju, play more like this.", ('more', 'this')),
+    ("Don'Ju more songs like this one please", ('more', 'this')),
     ("Don'Ju play something like that", ('radio', '')),
     ("Don'Ju, what's playing?", ('playing', '')),
     ("Don'Ju, what song is this?", ('playing', '')),
@@ -140,6 +141,35 @@ PCM = b'\x01\x00' * 2 * hearing.FRAME_SAMPLES
     ("Don'Ju, show the playlists.", ('playlists', '')),
     ("Don'Ju, play more stick figure.", ('more', 'stick figure')),
     ("Don'Ju, less Sublime.", ('less', 'Sublime')),
+    ("Don'Ju, turn off the radio.", ('skip', 'radio')),
+    ("Don'Ju, turn the radio off.", ('skip', 'radio')),
+    ("Don'Ju, radio off.", ('skip', 'radio')),
+    ("Don'Ju, end the radio.", ('skip', 'radio')),
+    ("Don'Ju, turn on the radio.", ('radio', '')),
+    ("Don'Ju, put on some radio.", ('radio', '')),
+    ("Don'Ju, start a new radio.", ('radio', '')),
+    ("Don'Ju, switch to reggae radio.", ('radio', 'Reggae')),
+    ("Don'Ju, change the radio to Stick Figure.", ('radio', 'Stick Figure')),
+    ("Don'Ju, switch to a country station.", ('radio', 'Country')),
+    ("Don'Ju, switch to the next song.", ('unknown', 'switch to the next song')),
+    ("Don'Ju, change it to 50.", ('unknown', 'change it to 50')),
+    ("Don'Ju, what radio is this?", ('playing', '')),
+    ("Don'Ju, play Radio Ga Ga.", ('play', 'Radio Ga Ga')),
+    ("Don'Ju, skip song 3.", ('skip', 'song 3')),
+    ("Don'Ju, skip song number three please.", ('skip', 'song number three')),
+    ("Don'Ju, skip songs 5 to 10.", ('skip', 'songs 5 to 10')),
+    ("Don'Ju, skip songs 5-10.", ('skip', 'songs 5-10')),
+    ("Don'Ju, skip five through ten.", ('skip', 'five through ten')),
+    ("Don'Ju, skip songs 2, 4 and 5.", ('skip', 'songs 2, 4 and 5')),
+    ("Don'Ju, skip #3.", ('skip', '#3')),
+    ("Don'Ju, skip 3.", ('skip', '3')),
+    ("Don'Ju, skip three songs.", ('skip', 'three')),
+    ("Don'Ju, skip the next 5 songs.", ('skip', '5')),
+    ("Don'Ju, skip the song.", ('skip', '')),
+    ("Don'Ju, skip to song 3.", ('jump', 'song 3')),
+    ("Don'Ju skip 2 song 3", ('jump', 'song 3')),
+    ("Don'Ju, skip two songs.", ('skip', 'two')),
+    ("Don'Ju, remove songs 5 to 10.", ('remove', 'songs 5 to 10')),
     ("Don'Ju, play some Rekay.", ('radio', 'Reggae')),
     ("Don'Ju, no more of this.", ('less', 'this')),
     ("Don'Ju, play more than a feeling.", ('play', 'more than a feeling')),
@@ -230,6 +260,38 @@ def test_seek_target(said, expected):
 ])
 def test_new_volume(said, now, expected):
     assert new_volume(said, now) == expected
+
+@pytest.mark.parametrize('said, expected', [
+    ('song 3', [(3, 3)]), ('5-10', [(5, 10)]), ('songs ten to five', [(5, 10)]), ('song two', [(2, 2)]), ('song to', [(2, 2)]),
+    ('songs two to for', [(2, 4)]), ('3 and 7', [(3, 3), (7, 7)]), ('1 to 3 and 6', [(1, 3), (6, 6)]), ('the third one', [(3, 3)]),
+    ('number one', [(1, 1)]), ('99 problems', None), ('', None), ('the last one', None),
+])
+def test_song_numbers(said, expected):
+    assert song_numbers(said) == expected
+
+async def test_skipping_by_number(room):
+    stopped = room.guild.voice_client.stopped
+    said = await say(room, "Don'Ju, skip song 2")
+    assert 'Skipped from the queue' in said and 'Song b' in said and room.queue() == ['a', 'c', 'd']
+    assert 'Skipped 2 songs' in await say(room, "Don'Ju, skip songs 2 to 9") and room.queue() == ['a']
+    assert room.guild.voice_client.stopped == stopped  # the song goes on
+    assert 'only 1 waiting' in await say(room, "Don'Ju, skip song 4") and room.queue() == ['a']
+    await say(room, "Don'Ju, undo")
+    assert room.queue() == ['c', 'd', 'a']
+    assert "couldn't find" in await say(room, "Don'Ju, remove song 8") and len(room.queue()) == 3
+    await say(room, "Don'Ju, remove song 1 and 3")
+    assert room.queue() == ['d']
+
+async def test_the_queue_shows_a_radio_as_one_item(room):
+    text = await say(room, "Don'Ju, show the queue")
+    assert '`1.` [Song a]' in text and '`2-3` **📻 Bee (2 songs)**' in text and 'Next: [Song b]' in text and '`4.` [Song d]' in text
+    assert 'Song c' not in text and 'From' not in text
+    room.player.current.data = song('now', group='g', group_name='📻 Bee')
+    for i in range(20):
+        room.player.queue.put_nowait(song(f'x{i}'))
+    text = await say(room, "Don'Ju, show the queue")
+    assert 'From 📻 Bee' in text and '`16.` [Song x11]' in text and 'Song x12' not in text and 'and 8 more songs' in text
+    assert '`15.` Song x10' in (card := room.music.player_card(room.player)[0].description) and 'Song x11' not in card and 'and 9 more' in card
 
 async def test_leave_is_typed_and_keeps_the_queue(room):
     replies = []
@@ -790,14 +852,14 @@ async def test_one_player_card(room):
     room.player.current = playing
     room.player.say('⏭️ Skipped by <@1>')
     text = room.music.player_card(room.player)[0].description
-    assert 'Skipped by <@1>' in text and '**Up next**\n• Song a\n• Song b\n• Song c\n-# and 1 more' in text and 'Volume' not in text
+    assert 'Skipped by <@1>' in text and '**Up next**\n`1.` Song a\n`2.` Song b\n`3.` Song c\n`4.` Song d\n-# Say "skip song 2" or "skip songs 2 to 4"' in text and 'Volume' not in text
     room.player.volume *= 1.5
     assert 'Volume 150%' in room.music.player_card(room.player)[0].description
     room.player.current = None
     embed, rows = room.music.player_card(room.player)
-    assert 'Nothing is playing' in embed.description and [b.name for row in rows for b in row] == ['listen']
+    assert 'Nothing is playing' in embed.description and [b.name for row in rows for b in row] == ['radio', 'listen']
     room.player.dropped = [song('x')]
-    assert [b.name for row in room.music.player_card(room.player)[1] for b in row] == ['undo', 'listen']
+    assert [b.name for row in room.music.player_card(room.player)[1] for b in row] == ['undo', 'radio', 'listen']
 
 async def test_the_bar_moves_every_second(room):
     await room.player.show_card()
@@ -842,10 +904,48 @@ def test_buttons_say_what_they_do(room):
     def labels():
         return [b.label for row in room.music.player_card(room.player)[1] for b in row]
 
-    assert labels() == ['Back', 'Pause', 'Skip', 'Stop', 'Queue', 'Shuffle', 'Repeat', 'Stop listening']
+    assert labels() == ['Back', 'Pause', 'Skip', 'Stop', 'Queue', 'Shuffle', 'Repeat', 'Stop listening', 'Radio']
     room.player.paused_at, room.player.repeat = 1, 'song'
     room.music.prefs(9).on = False
     assert {'Resume', 'Repeating song', 'Start listening'} <= set(labels())
+
+async def test_the_card_stays_at_the_bottom(room, monkeypatch):
+    monkeypatch.setattr(music, 'SINK_QUIET', 0.02)
+    monkeypatch.setattr(music, 'SINK_LATEST', 0.1)
+    await room.player.show_card()
+    first = room.player.card
+    first.id = 10
+
+    async def post(message_id, channel=room.channel):
+        await room.music.on_message(SimpleNamespace(id=message_id, channel=channel, guild=room.guild))
+
+    await post(10)  # the card itself
+    await post(11, SimpleNamespace(id=1))
+    await room.music.on_message(SimpleNamespace(id=12, channel=room.channel, guild=None))
+    assert room.player.sink_task is None
+    await post(13)
+    await post(14)
+    await asyncio.sleep(0.015)
+    assert room.player.card is first  # not until it's quiet
+    await asyncio.sleep(0.08)
+    second = room.player.card
+    assert second is not first and first.deleted and room.channel.messages[-1] is second and room.player.sink_task is None
+
+    second.id = 20
+    for message_id in range(21, 40):  # a chat that doesn't stop
+        await post(message_id)
+        await asyncio.sleep(0.01)
+    assert room.player.card is not second
+
+    room.player.card.id = 50
+    await post(51)
+    room.player.card.id = 52  # a new song's card came first
+    third = room.player.card
+    await asyncio.sleep(0.08)
+    assert room.player.card is third
+    room.player.current = room.player.loading = None
+    await post(60)
+    assert room.player.sink_task is None  # nothing is playing
 
 async def test_a_card_from_before_the_panels_is_replaced(room):
     await room.player.show_card()
@@ -887,7 +987,7 @@ async def test_buttons(room):
     def press(name):
         response = SimpleNamespace(is_done=lambda: bool(replies))
 
-        async def reply(content=None, *, embed=None, ephemeral=False):
+        async def reply(content=None, *, embed=None, view=None, ephemeral=False):
             replies.append(content or embed.description)
 
         async def defer():
@@ -904,14 +1004,33 @@ async def test_buttons(room):
     assert not await buttons.interaction_check(interaction)  # the other replica answers
     room.bot.active.set()
     assert await buttons.interaction_check(interaction)
+
+    async def find_radio(what):
+        assert what == 'KBong'
+        return SimpleNamespace(recipe={'artists': ['KBong'], 'seeds': ['k0']}, name='KBong', songs=[song(f'k{i}') for i in range(6)])
+
+    async def songs_like(what):
+        tuning.append(room.player.note)
+        return [song(f'm{i}') for i in range(6)]
+
+    tuning = []
+    room.music.find_radio, room.music.songs_like = find_radio, songs_like
     for name in playercard.BUTTONS:
-        room.player.current = room.player.current or SimpleNamespace(data=song('now'), volume=1, title='Now', duration=60, thumbnail=None)
+        room.player.current = room.player.current or SimpleNamespace(title='Now', duration=60, thumbnail=None, volume=1)
+        room.player.current.data = song('now', channel='KBong')
+        room.player.current.webpage_url = 'u'
+        room.player.radio = Radio({'artists': ['KBong'], 'seeds': ['k0']}, '📻 KBong')
         room.player.note = None
         interaction, button = press(name)
         await button.callback(interaction)
         assert not any('went wrong' in reply for reply in replies), name
-        if name not in ('back', 'queue', 'shuffle'):
+        if name not in ('back', 'queue', 'shuffle', 'radio'):
             assert room.player.note and '<@1>' in room.player.note[0], name
+        if name == 'more':
+            assert 'Tuning the radio' in tuning[0][0]  # finding songs takes a few seconds
+            assert 'More like Song now' in room.player.note[0] and room.player.note[0].endswith('<@1> • 5 new songs up next')
+        if name == 'less':
+            assert 'Less like Song now' in room.player.note[0]
     assert not room.music.prefs(9).on
     room.user.voice = None
     assert not await buttons.interaction_check(press('skip')[0]) and 'Join my voice channel' in replies[0]

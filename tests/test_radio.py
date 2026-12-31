@@ -4,6 +4,7 @@ import types
 
 import pytest
 
+import radiomenu
 from cogs import music, playlists
 from phrases import parse_command
 from radio import BATCH, LOW, Radio, Taste
@@ -142,7 +143,7 @@ async def test_an_early_skip_counts_and_a_late_one_does_not(on):
 async def test_less_of_an_artist(on):
     said = await say(on, "Don'Ju, less sub lime")
     await settle()
-    assert 'Less Sublime' in said and len(on.queue()) == BATCH
+    assert 'Less Sublime' in said and len(on.queue()) == LOW + BATCH  # the one swapped, and the next five
     assert not any(entry['channel'] == 'Sublime' for entry in [*on.player.queue._queue, *on.player.radio.pool])
     on.player.radio = None
     assert "no radio on" in await say(on, "Don'Ju, less Sublime")
@@ -240,7 +241,8 @@ def test_most_played(what, most):
     assert bool(playlists.MOST_PLAYED.fullmatch(what)) == most
 
 def test_steering_is_not_a_song_title():
-    assert parse_command("Don'Ju, play more like this") == ('radio', '')
+    assert parse_command("Don'Ju, play more like this") == ('more', 'this')
+    assert parse_command("Don'Ju, play something like this") == ('radio', '')
 
 async def test_the_radio_and_taste_are_saved(on):
     saved = {}
@@ -326,10 +328,66 @@ async def test_more_of_a_genre_comes_first_even_if_it_was_found_before(on):
     await settle()
     assert set(on.queue()) == {*ids(late), 'd1', 'd2'}
 
-@pytest.mark.parametrize('said', ["less of this song", "no more of this"])
-async def test_this_is_the_artist_that_is_on(on, said):
+def mix_of(monkeypatch, *songs):
+    async def song_mix(video_id):
+        return {'entries': [tune(video_id, 'whoever'), *songs]}
+
+    monkeypatch.setattr(music, 'song_mix', song_mix)
+
+@pytest.mark.parametrize('said', ["less like this", "no more like this", "less songs like this", "less of this song", "no more of this", "fewer songs like this"])
+async def test_less_like_this_skips_it_and_puts_similar_songs_off(on, monkeypatch, said):
+    on.player.current.data.update(id='bad', channel='KBong', title='Lit')
+    on.player.radio.pool = [tune('sim1', 'A'), tune('kb', 'KBong'), tune('sf', 'Stick Figure'), tune('x1', 'X'), tune('x2', 'Y')]
+    on.player.queue._queue.clear()
+    on.player.queue._queue.extend(dict(tune(name, artist), group=on.player.radio.group) for name, artist in (('sim2', 'B'), ('kb2', 'KBong'), ('fine', 'C')))
+    mix_of(monkeypatch, tune('sim1', 'A'), tune('sim2', 'B'), tune('sf', 'Stick Figure'))
+    text = await say(on, f"Don'Ju, {said}")
+    assert 'Less like Lit - KBong' in text and 'Skipped it' in text and 'new song' in text
+    assert on.guild.voice_client.stopped and on.player.dropped[0]['id'] == 'bad'
+    assert 'bad' in on.music.taste(9).never and on.player.radio.bias == {'KBong': -1}
+    waiting = on.queue()
+    assert waiting[0] == 'fine' and not {'kb', 'kb2'} & set(waiting) and 'sf' in waiting[:3]
+    assert waiting.index('sf') < min((waiting.index(name) for name in ('sim1', 'sim2') if name in waiting), default=99)
+
+async def test_less_like_this_keeps_the_artist_the_radio_is_about(on, monkeypatch):
+    on.player.current.data.update(channel='Stick Figure', title='Bad One')
+    mix_of(monkeypatch)
+    assert 'Songs like it come later' in await say(on, "Don'Ju, less like this")
+    assert not on.player.radio.bias
+    assert 'Less Stick Figure' in await say(on, "Don'Ju, less of this artist")
+    assert on.player.radio.bias == {'Stick Figure': -1}
+
+async def test_more_like_this_goes_by_the_song(on, monkeypatch):
+    on.player.current.data.update(id='good', channel='KBong', title='Lit')
+    on.player.radio.bias = {'KBong': -1, 'Pepper': 1}
+    mix_of(monkeypatch, *(tune(f'm{i}', f'M{i}') for i in range(8)))
+    group = on.player.radio.group
+    text = await say(on, "Don'Ju, more like this")
+    assert 'More like Lit - KBong' in text and '5 new songs up next' in text
+    assert on.queue() == ['m0', 'm1', 'm2', 'm3', 'm4'] and on.player.radio.group == group  # the same radio
+    assert on.player.radio.bias == {'Pepper': 1} and 'good' in on.player.radio.good
+
+async def test_more_like_this_uses_the_artist_when_youtube_has_no_mix(on, monkeypatch):
     on.player.current.data['channel'] = 'KBong'
-    assert 'Less KBong' in await say(on, f"Don'Ju, {said}")
+    mix_of(monkeypatch)
+
+    async def find_radio(what):
+        assert what == 'KBong'
+        return types.SimpleNamespace(recipe={'artists': ['KBong'], 'seeds': ['k0']}, name='KBong', songs=[tune(f'k{i}', 'KBong') for i in range(6)])
+
+    on.music.find_radio = find_radio
+    assert 'More KBong' in await say(on, "Don'Ju, more like this")
+    assert on.queue()[0] == 'k0' and on.player.radio.bias == {'KBong': 1}
+    on.player.current = None
+    for said in ("more like this", "less like this"):
+        assert 'Nothing is playing' in await say(on, f"Don'Ju, {said}")
+
+async def test_the_card_says_who_asked_for_a_song_before_the_radio(on):
+    on.player.add([dict(song('wish'), requested_by='Kai_x')])
+    text = on.music.player_card(on.player)[0].description
+    assert 'Song wish • **Kai\\_x**' in text and text.count(' • **') == 1
+    on.player.radio = None
+    assert 'Kai' not in on.music.player_card(on.player)[0].description.split('Up next')[1]
 
 async def test_less_of_a_genre_says_it_cannot(on):
     assert "only leave out artists" in await say(on, "Don'Ju, less dubstep")
@@ -384,3 +442,71 @@ async def test_clear_ends_a_radio_with_nothing_waiting(on):
     on.player.queue._queue.clear()
     await say(on, "Don'Ju, clear the queue")
     assert on.player.radio is None
+
+def test_radios_are_remembered():
+    taste = Taste()
+    for name in ('a', 'b', 'a', *'cdefghi'):
+        taste.started(name, f'search {name}')
+    kept = Taste.from_dict(json.loads(json.dumps(taste.to_dict())))
+    assert [name for name, _ in kept.radios] == list('acdefghi') and kept.radios[0] == ['a', 'search a']
+
+async def test_the_menu_offers_the_song_the_artist_recent_ones_and_genres(on):
+    on.player.current.data.update(channel='KBong - Topic', title='Lit', webpage_url='u')
+    on.music.taste(9).started('Reggae', 'Reggae')
+    on.music.taste(9).started('Sublime', 'Sublime')
+    offered = radiomenu.suggestions(on.music, 9)
+    assert [(label, what) for label, what, *_ in offered[:4]] == [
+        ('Lit - KBong', "Like the song that's on"), ('KBong', "The artist that's on"), ('Sublime', 'Played here before'), ('Reggae', 'Played here before')]
+    assert [label for label, *_ in offered].count('Reggae') == 1 and offered[0][2:] == ('u', False) and len(offered) <= 25
+
+async def test_picking_from_the_menu_starts_it(on):
+    asked, sent = [], []
+
+    async def queue_radio(interaction, search, include_song=True):
+        asked.append((search, include_song))
+
+    async def join(interaction):
+        return True
+
+    async def send(content, view=None, ephemeral=False):
+        sent.append((content, view, ephemeral))
+
+    on.music.queue_radio, on.music.join = queue_radio, join
+    on.player.current.data['webpage_url'] = 'u'
+    interaction = types.SimpleNamespace(guild=on.guild, user=on.user, response=types.SimpleNamespace(send_message=send))
+    await music.Music.radio.callback(on.music, interaction)  # without a name
+    [(content, menu, private)] = sent
+    assert '**Stick Figure** is on' in content and private and menu.to_components()
+    menu.pick._values = ['0']
+    await menu.pick.callback(interaction)
+    menu.pick._values = [str(len(menu.offered) - 1)]
+    await menu.pick.callback(interaction)
+    assert asked == [('u', False), ('Chillout', True)]
+    on.user.voice = None
+    await menu.pick.callback(interaction)
+    assert 'Join a voice channel' in sent[-1][0] and len(asked) == 2
+
+async def test_starting_a_radio_with_nothing_on_plays_the_last_one(on):
+    asked = []
+
+    async def queue_radio(interaction, search, include_song=True):
+        asked.append(search)
+        await interaction.send('ok')
+
+    async def join(interaction):
+        return True
+
+    on.music.queue_radio, on.music.join = queue_radio, join
+    on.player.current = None
+    assert 'Nothing is playing' in await say(on, "Don'Ju, start a radio")
+    on.music.taste(9).started('Sublime', 'Sublime')
+    await say(on, "Don'Ju, start a radio")
+    assert asked == ['Sublime']
+
+async def test_the_card_says_which_radio_is_on(on):
+    on.player.radio.bias = {'Sublime': -1, 'KBong': 1}
+    embed, rows = on.music.player_card(on.player)
+    assert '-# 📻 Stick Figure radio  •  Less Sublime  •  More KBong' in embed.description
+    assert [b.name for b in rows[2]] == ['more', 'less', 'endradio']
+    on.player.radio = None
+    assert len(on.music.player_card(on.player)[1]) == 2

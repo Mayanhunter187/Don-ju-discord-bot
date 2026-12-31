@@ -24,6 +24,8 @@ COUNTS = {word: n for n, words in enumerate((
 TENS = {'thirty': 30, 'forty': 40, 'fifty': 50, 'sixty': 60, 'seventy': 70, 'eighty': 80, 'ninety': 90, 'hundred': 100}
 AMOUNT = r"(?:\d+|a|an|" + '|'.join([*COUNTS, *TENS]) + ")"
 TIME = r"(?:\d+:\d\d|" + AMOUNT + r"\W+(?:minutes?|mins?|seconds?|secs?)(?:\W+(?:and\W+)?" + AMOUNT + r"\W+(?:seconds?|secs?))?)"
+ONE_NUMBER = r"(?:(?:songs?|tracks?|numbers?)\W+)*(?:\d+|" + '|'.join(COUNTS) + r")\b"
+MORE_NUMBERS = r"(?:(?:\W+(?:to|through|thru|until|till|and)\W+|\s*[-–,&]\s*(?:and\W+)?)" + ONE_NUMBER + ")"
 # What may follow "shuffle", "clear" and "undo"
 QUEUE_WORDS = r"(?:\W+(?:the|this|that|it|them|my|whole|entire|queue|cue|list|songs?|playlist|radio|music|everything|all|please))*"
 
@@ -58,7 +60,16 @@ RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
     ('shuffle', r"(?:shuffle|mix it up|mix up)" + QUEUE_WORDS),
     ('clear', r"(?:clear|empty)" + QUEUE_WORDS),
     ('undo', r"undo" + QUEUE_WORDS + r"|(?:bring|put)\W+(?:it|that|them|the songs?|the queue|the playlist|the radio)\W+back(?:\W+please)?"),
-    ('skip', r"stop\W+(?:(?:the|this|that)\W+)?(playlist|radio)(?:\W+please)?"),
+    ('skip', r"(?:stop|end|kill|cancel|turn off|shut off)\W+(?:(?:the|this|that)\W+)?(playlist|radio)(?:\W+please)?|"
+             r"turn\W+(?:the\W+)?(radio)\W+off(?:\W+please)?|(radio)\W+off"),
+    ('playing', r"(?:what|which) (?:radio|station)\b.*|what's (?:this|the) radio.*"),
+    # Only when they say it's about the radio: "switch to the next song" isn't
+    ('radio', r"(?:change|switch)\W+(?:(?:the|this)\W+)?(?:radio|station|music)\W+to\W+(?:(?:a|an|the)\W+)?(.+?)(?:\W+(?:radio|station))?(?:\W+please)?|"
+              r"(?:change|switch)\W+(?:it\W+)?to\W+(?:(?:a|an|the)\W+)?(.+?)\W+(?:radio|station)(?:\W+please)?"),
+    # "skip song 3", "skip songs 5 to 10": those numbers, not that many
+    ('skip', r"skip\W+(?:(?:the|over)\W+)*((?:songs?|tracks?|numbers?)\W+" + ONE_NUMBER + MORE_NUMBERS + r"*)(?:\W+please)?|"
+             r"skip\W+(" + ONE_NUMBER + MORE_NUMBERS + r"+)(?:\W+please)?|"
+             r"skip\W*(#\d+" + MORE_NUMBERS + r"*)(?:\W+please)?"),
     ('skip', r"skip\W+(?:it|them|at|these|those)\W+(all)(?:\W+please)?"),
     ('skip', r"skip\W+(?:to the end of\W+)?(?:(?:the|this|that|whole|entire|rest of)\W+)*(playlist|radio)(?:\W+please)?"),
     ('skip', r"skip\W+(all|everything)(?:\W+(?:of|the|them|it|these|those|songs?|tracks?|music|queue|in|please))*|"
@@ -66,7 +77,7 @@ RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
     ('skip', r"skip\W+(?:(?:the|next|ahead|a|another)\W+)*(\d+|" + '|'.join(COUNTS) + r")"
              r"(?:\W+(?:of|more|songs?|tracks?|times|please))*"),
     ('skip', r"(?:skip|next)" + FILLER),
-    ('jump', r"(?:jump|skip|go)\W+to\W+(.+)|play\W+(.+?)\W+(?:from|in)\W+the\W+(?:queue|cue)(?:\W+please)?"),
+    ('jump', r"(?:jump|skip|go)\W+(?:to|2|two|too)\W+((?:songs?|tracks?|numbers?)\W+.+)|(?:jump|skip|go)\W+to\W+(.+)|play\W+(.+?)\W+(?:from|in)\W+the\W+(?:queue|cue)(?:\W+please)?"),
     ('stop', r"stop" + FILLER),
     ('playing', r"(?:what's|what is|whats|was|now) (?:currently )?playing.*|what song is (?:this|that|it).*|"
                 r"(?:what's|what is|whats) (?:this|that) song.*"),
@@ -83,7 +94,8 @@ RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
                  r"(?:play|start|put on|queue up|queue|add)\W+(?:(?:me|us)\W+)?(?:(?:a|an|the|my|some)\W+)?"
                  r"(?!(?:a|an|the|my|some|this|that)\W+playlist)(.+?)\W+playlists?(?:\W+please)?"),
     # No argument: like the song that's playing
-    ('radio', r"(?:(?:play|start|put on|turn on|make|create)\W+)?(?:(?:me|us)\W+)?(?:(?:a|the)\W+)?radio(?:\W+(?:of|for|from|with|like))?" + THIS + "?|"
+    ('more', r"(?:play\W+)?(?:(?:some|a bit|a little|a lot)\W+)*more(?:\W+(?:songs|music|stuff))?\W+(?:like|similar to)\W+(this|that|it)(?:\W+(?:song|one|track))?(?:\W+please)?"),
+    ('radio', r"(?:(?:play|start|put on|turn on|make|create)\W+)?(?:(?:me|us)\W+)?(?:(?:a|the|some|new|another|different)\W+)*radio(?:\W+(?:of|for|from|with|like))?" + THIS + "?|"
               + SIMILAR + THIS),
     # Not "play radio ...": that may be a song, like Radio Ga Ga
     ('radio', r"radio\W+(?:(?:of|for|from|with|like|by)\W+)?(?:the artist\W+)?(.+?)(?:\W+radio)?|"
@@ -97,7 +109,7 @@ RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
               r"(?:(?:play|start|put on|make|create)\W+)?(?:(?:a|an|the)\W+)?artist(?:\W+radio)?(?:\W+(?:for|of|from))?\W+(.+)"),
     # Steer the radio that's on
     ('more', r"(?:play\W+)?(?:(?:some|a bit|a little|a lot)\W+)*more\W+(?:(?:of|songs by|music by|from)\W+)?(?!(?:songs?|music|like|similar|volume|stuff|than)\b)(.+)"),
-    ('less', r"(?:(?:play\W+)?less|no more|not so much)\W+(?!than\b)(?:(?:of|songs by|music by|from)\W+)?(.+)"),
+    ('less', r"(?:(?:play\W+)?(?:less|fewer)|no more|not so much)\W+(?!than\b)(?:(?:of|songs by|music by|from)\W+)?(.+)"),
     # "play stick figure radio", but not "play a song on the radio" or the song Car Radio
     ('radio', r"(?:play|put on)\W+(?:(?:me|us)\W+)?(?:(?:a|an|some)\W+)?(?!car\W+radio)"
               r"(?!.*\b(?:the|my|on|a|your|this)\W+radio)(.+?)\W+radio(?:\W+(?:station|please))*"),
@@ -159,13 +171,38 @@ def words(text):
     return re.findall(r"\w+", text.lower())
 
 def skip_count(said):
-    """What to skip: a number of songs (1 if they didn't say), 'all', 'radio', or 'playlist' for the rest of what's on."""
+    """What to skip: a number of songs (1 if they didn't say), the numbers of songs as song_numbers gives them, 'all', 'radio', or 'playlist' for the rest of what's on."""
     said = said.strip().lower()
     if said in ('playlist', 'radio'):
         return said
     if said in ('all', 'everything'):
         return 'all'
-    return max(int(said) if said.isdecimal() else COUNTS.get(said, 1), 1)
+    if said.isdecimal() or said in COUNTS:
+        return max(int(said) if said.isdecimal() else COUNTS[said], 1)
+    return song_numbers(said) or 1
+
+def song_numbers(said):
+    """[(5, 10)] for "songs 5 to 10", [(3, 3), (7, 7)] for "3 and 7". None if it's anything but numbers."""
+    parts = [part for part in re.findall(r"\w+|[-–]", said.lower())
+             if part not in ('the', 'song', 'songs', 'track', 'tracks', 'number', 'numbers', 'item', 'and', 'please')]
+    if len(parts) == 2 and parts[1] == 'one':  # "the third one"
+        parts.pop()
+    ranges, upto = [], False
+    for i, part in enumerate(parts):
+        # "to" is also how "two" is heard
+        if ranges and not upto and i + 1 < len(parts) and part in ('-', '–', 'to', 'through', 'thru', 'until', 'till'):
+            upto = True
+            continue
+        number = int(part) if part.isdecimal() else COUNTS.get(part) or NUMBERS.get(part)
+        if not number:
+            return None
+        if upto:
+            first = ranges.pop()[0]
+            ranges.append((min(first, number), max(first, number)))
+        else:
+            ranges.append((number, number))
+        upto = False
+    return ranges or None
 
 def amount(word):
     if word.isdecimal():
