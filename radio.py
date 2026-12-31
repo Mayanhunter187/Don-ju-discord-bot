@@ -177,6 +177,10 @@ class Radio:
         self.heard = [key for key in self.heard if key not in again]
         self.add(old)
 
+    def put_last(self, ids):
+        """These songs come after the others."""
+        self.pool = [*(song for song in self.pool if song['id'] not in ids), *(song for song in self.pool if song['id'] in ids)]
+
     def played(self, song):
         """A song that was played to the end is a good one to find more from."""
         if song.get('id'):

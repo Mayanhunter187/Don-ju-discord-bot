@@ -98,8 +98,8 @@ PCM = b'\x01\x00' * 2 * hearing.FRAME_SAMPLES
     ("Don'Ju, play the radio", ('radio', '')),
     ("Don'Ju, radio this song", ('radio', '')),
     ("Don'Ju start a radio from this one", ('radio', '')),
-    ("Don'Ju, play more like this.", ('radio', '')),
-    ("Don'Ju more songs like this one please", ('radio', '')),
+    ("Don'Ju, play more like this.", ('more', 'this')),
+    ("Don'Ju more songs like this one please", ('more', 'this')),
     ("Don'Ju play something like that", ('radio', '')),
     ("Don'Ju, what's playing?", ('playing', '')),
     ("Don'Ju, what song is this?", ('playing', '')),
@@ -971,7 +971,12 @@ async def test_buttons(room):
         assert what == 'KBong'
         return SimpleNamespace(recipe={'artists': ['KBong'], 'seeds': ['k0']}, name='KBong', songs=[song(f'k{i}') for i in range(6)])
 
-    room.music.find_radio = find_radio
+    async def songs_like(what):
+        tuning.append(room.player.note)
+        return [song(f'm{i}') for i in range(6)]
+
+    tuning = []
+    room.music.find_radio, room.music.songs_like = find_radio, songs_like
     for name in playercard.BUTTONS:
         room.player.current = room.player.current or SimpleNamespace(title='Now', duration=60, thumbnail=None, volume=1)
         room.player.current.data = song('now', channel='KBong')
@@ -983,6 +988,11 @@ async def test_buttons(room):
         assert not any('went wrong' in reply for reply in replies), name
         if name not in ('back', 'queue', 'shuffle', 'radio'):
             assert room.player.note and '<@1>' in room.player.note[0], name
+        if name == 'more':
+            assert 'Tuning the radio' in tuning[0][0]  # finding songs takes a few seconds
+            assert 'More like Song now' in room.player.note[0] and room.player.note[0].endswith('<@1> • 5 new songs up next')
+        if name == 'less':
+            assert 'Less like Song now' in room.player.note[0]
     assert not room.music.prefs(9).on
     room.user.voice = None
     assert not await buttons.interaction_check(press('skip')[0]) and 'Join my voice channel' in replies[0]

@@ -94,6 +94,7 @@ RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
                  r"(?:play|start|put on|queue up|queue|add)\W+(?:(?:me|us)\W+)?(?:(?:a|an|the|my|some)\W+)?"
                  r"(?!(?:a|an|the|my|some|this|that)\W+playlist)(.+?)\W+playlists?(?:\W+please)?"),
     # No argument: like the song that's playing
+    ('more', r"(?:play\W+)?(?:(?:some|a bit|a little|a lot)\W+)*more(?:\W+(?:songs|music|stuff))?\W+(?:like|similar to)\W+(this|that|it)(?:\W+(?:song|one|track))?(?:\W+please)?"),
     ('radio', r"(?:(?:play|start|put on|turn on|make|create)\W+)?(?:(?:me|us)\W+)?(?:(?:a|the|some|new|another|different)\W+)*radio(?:\W+(?:of|for|from|with|like))?" + THIS + "?|"
               + SIMILAR + THIS),
     # Not "play radio ...": that may be a song, like Radio Ga Ga
@@ -108,7 +109,7 @@ RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
               r"(?:(?:play|start|put on|make|create)\W+)?(?:(?:a|an|the)\W+)?artist(?:\W+radio)?(?:\W+(?:for|of|from))?\W+(.+)"),
     # Steer the radio that's on
     ('more', r"(?:play\W+)?(?:(?:some|a bit|a little|a lot)\W+)*more\W+(?:(?:of|songs by|music by|from)\W+)?(?!(?:songs?|music|like|similar|volume|stuff|than)\b)(.+)"),
-    ('less', r"(?:(?:play\W+)?less|no more|not so much)\W+(?!than\b)(?:(?:of|songs by|music by|from)\W+)?(.+)"),
+    ('less', r"(?:(?:play\W+)?(?:less|fewer)|no more|not so much)\W+(?!than\b)(?:(?:of|songs by|music by|from)\W+)?(.+)"),
     # "play stick figure radio", but not "play a song on the radio" or the song Car Radio
     ('radio', r"(?:play|put on)\W+(?:(?:me|us)\W+)?(?:(?:a|an|some)\W+)?(?!car\W+radio)"
               r"(?!.*\b(?:the|my|on|a|your|this)\W+radio)(.+?)\W+radio(?:\W+(?:station|please))*"),

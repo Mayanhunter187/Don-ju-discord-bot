@@ -9,7 +9,7 @@ downloaded once and cached on disk, and the queue survives restarts.
 |---|---|
 | `/play <url or search>` | Play a URL, or pick from the top five search results. A playlist URL adds its first 100 songs. `random` plays a cached song. |
 | `/radio [genre, artist, song or url]` | On its own, a menu with the song that's on, recent radios and genres. Songs of a genre (`genres.py`), of an artist or several mixed with similar ones, or like a song. All come from the Mixes YouTube makes. It queues 5 at a time and keeps going until `/skip playlist` or `/stop`. |
-| `/more <artist or genre>`, `/less <artist>` | Steer the radio that's on |
+| `/more <artist, genre or this>`, `/less <artist or this>` | Steer the radio that's on. `this` goes by the song that's playing: more brings similar songs, less skips it, leaves its artist off and puts similar songs off. |
 | `/playing` | Show the current song and its progress |
 | `/playlist <name or url>` | Play a saved playlist, or one from YouTube, up to 100 songs |
 | `/save <name>` | Save what's on as a playlist: for a radio also what it played |

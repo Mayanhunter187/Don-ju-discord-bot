@@ -45,15 +45,19 @@ class Press:
         self.channel = interaction.channel
         self.user = interaction.user
         self.did = None
+        self.detail = None  # what changed, after who did it
         self.response = SimpleNamespace(send_message=self.reply, defer=self.defer)
 
     async def defer(self, **kwargs):
         await self.interaction.response.defer()
 
     async def edit_original_response(self, *, content=None, **kwargs):
-        """Where a command says how it's going. Only say so when it didn't work."""
+        """Where a command says how it's going: on the player card, or to only them when it didn't work."""
+        player = self.client.get_cog('Music').players.get(self.guild.id)
         if content and content.startswith(icon('error')):
             await self.interaction.followup.send(content, ephemeral=True)
+        elif content and player:
+            player.say(content.replace('**', ''))
 
     async def delete_original_response(self):
         pass
@@ -101,7 +105,7 @@ class Control(ui.Button):
                 await interaction.response.defer()
         player = music.players.get(interaction.guild.id)
         if press.did and player:
-            player.say(f"{press.did} by {interaction.user.mention}")
+            player.say(f"{press.did} by {interaction.user.mention}{f' • {press.detail}' if press.detail else ''}")
 
 
 def player_rows(player, *, voice, listening):
