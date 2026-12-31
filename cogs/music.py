@@ -92,6 +92,8 @@ STATE_MAX = 800_000  # a ConfigMap holds 1 MB
 THIS_ONE = re.compile(r"(?:this|that|it|them|him|her)(?:\W+(?:song|one|track|artist|band|singer|guy|music|stuff))?", re.IGNORECASE)
 THIS_ARTIST = re.compile(r"them|him|her|(?:this|that)\W+(?:artist|band|singer|guy)", re.IGNORECASE)
 LIKE_THIS = re.compile(r"^(?:(?:songs?|tracks?|music|stuff)\W+)?like\W+(?=(?:this|that|it)\b)", re.IGNORECASE)  # "less songs like this"
+SINK_QUIET = 3  # seconds without new messages before the player card moves below them
+SINK_LATEST = 10  # but it doesn't wait longer than this
 IDLE_SECONDS = 300  # leave voice after this long with nothing playing, or with nobody there
 IDLE_CHECK_SECONDS = 15
 TICK_TRIES = 5  # failures in a row before the progress bar stands still
@@ -595,6 +597,8 @@ class MusicPlayer:
 
         self.card = None  # the player card's message
         self.card_lock = asyncio.Lock()
+        self.newest = 0  # id of the last message in the card's channel
+        self.sink_task = None
         self.refresh_task = None
         self.note = None  # (what someone just did, when)
 
@@ -804,6 +808,23 @@ class MusicPlayer:
         if self.refresh_task is None:
             self.refresh_task = self.bot.loop.create_task(update())
 
+    def message_below(self, message_id):
+        """Something was posted in the card's channel. Move the card below it once it's quiet."""
+        async def sink():
+            started = time.monotonic()
+            seen = None
+            while seen != self.newest and time.monotonic() - started < SINK_LATEST:
+                seen = self.newest
+                await asyncio.sleep(SINK_QUIET)
+            self.sink_task = None
+            # A new song may have brought a new card meanwhile
+            if self.card and self.newest > self.card.id and (self.current or self.loading):
+                await self.show_card(repost=True)
+
+        self.newest = max(self.newest, message_id)
+        if self.sink_task is None and (self.current or self.loading):
+            self.sink_task = self.bot.loop.create_task(sink())
+
     async def show_card(self, repost=False):
         """Show how things are now. A new song, or none, gets a new card in place of the old one.
 
@@ -860,7 +881,7 @@ class MusicPlayer:
 
     async def close(self, why):
         """Stop for good. The player card ends up saying why."""
-        for task in (self.task, self.save_task, self.tick_task, self.refresh_task):
+        for task in (self.task, self.save_task, self.tick_task, self.refresh_task, self.sink_task):
             if task:
                 task.cancel()
         if self.note_timer:
@@ -1245,6 +1266,13 @@ class Music(commands.Cog):
         if again or status != self.status:
             await self.bot.change_presence(activity=discord.CustomActivity(name=status))
             self.status = status
+
+    @commands.Cog.listener()
+    async def on_message(self, message):
+        """Keep the player card at the bottom of its channel."""
+        player = self.players.get(message.guild.id) if message.guild else None
+        if player and player.card and message.channel.id == player.card.channel.id and message.id > player.card.id:
+            player.message_below(message.id)
 
     @commands.Cog.listener()
     async def on_ready(self):

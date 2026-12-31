@@ -909,6 +909,44 @@ def test_buttons_say_what_they_do(room):
     room.music.prefs(9).on = False
     assert {'Resume', 'Repeating song', 'Start listening'} <= set(labels())
 
+async def test_the_card_stays_at_the_bottom(room, monkeypatch):
+    monkeypatch.setattr(music, 'SINK_QUIET', 0.02)
+    monkeypatch.setattr(music, 'SINK_LATEST', 0.1)
+    await room.player.show_card()
+    first = room.player.card
+    first.id = 10
+
+    async def post(message_id, channel=room.channel):
+        await room.music.on_message(SimpleNamespace(id=message_id, channel=channel, guild=room.guild))
+
+    await post(10)  # the card itself
+    await post(11, SimpleNamespace(id=1))
+    await room.music.on_message(SimpleNamespace(id=12, channel=room.channel, guild=None))
+    assert room.player.sink_task is None
+    await post(13)
+    await post(14)
+    await asyncio.sleep(0.015)
+    assert room.player.card is first  # not until it's quiet
+    await asyncio.sleep(0.08)
+    second = room.player.card
+    assert second is not first and first.deleted and room.channel.messages[-1] is second and room.player.sink_task is None
+
+    second.id = 20
+    for message_id in range(21, 40):  # a chat that doesn't stop
+        await post(message_id)
+        await asyncio.sleep(0.01)
+    assert room.player.card is not second
+
+    room.player.card.id = 50
+    await post(51)
+    room.player.card.id = 52  # a new song's card came first
+    third = room.player.card
+    await asyncio.sleep(0.08)
+    assert room.player.card is third
+    room.player.current = room.player.loading = None
+    await post(60)
+    assert room.player.sink_task is None  # nothing is playing
+
 async def test_a_card_from_before_the_panels_is_replaced(room):
     await room.player.show_card()
     old = room.player.card
