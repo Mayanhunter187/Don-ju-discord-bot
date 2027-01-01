@@ -103,7 +103,7 @@ class Lists(Page):
         async def work():
             songs = self.library.on_now(interaction.guild.id)
             if not songs:
-                raise ValueError("Nothing is on, so there's nothing to save.")
+                raise ValueError("There are no songs on to save. Live streams can't be kept.")
             saved = await self.library.save_as(interaction, name, songs, replace=False)
             return await one(self.library, interaction, plain(saved), note=f"{icon('done')} Saved what's on now.")
         await self.turn(interaction, work)

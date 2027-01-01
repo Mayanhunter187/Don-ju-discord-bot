@@ -5,6 +5,7 @@ import pytest
 
 from cogs import music
 from people import ASKED
+from tests.test_radio import on, tune  # noqa: F401 (on is a fixture)
 from tests.test_voice import ME, play_through, room, say, song  # noqa: F401 (room is a fixture)
 
 def stream(video_id='live', **extra):
@@ -140,3 +141,21 @@ async def test_the_recording_starts_at_the_beginning(room, monkeypatch):  # noqa
     room.player.put_front([stream()])
     room.player.seek_position = 500
     assert await play_through(room, monkeypatch, lambda player, n: True, fetch_song) == [('live', 0)]
+
+
+async def test_streams_and_a_radio_in_the_queue(on):  # noqa: F811
+    def stream(video_id):
+        return tune(video_id, 'NASA') | {'duration': None, 'is_live': True}
+
+    player = on.player
+    player.add([stream('iss'), tune('asked', 'Me')])
+    plain, full = on.music.player_card(player)[0].description, on.music.queue_card(player, []).description
+    assert '`1.` Song iss - NASA • `LIVE`' in plain and '`2.` Song asked' in plain  # before the radio's
+    assert '• `LIVE`' in full and '`3.` **📻 Stick Figure (1 song)**' in full
+    assert 'without the live streams' in full and ' left' not in full and 'when you skip' not in full
+    player.current.data = stream('lofi')
+    player.current.duration = None
+    for text in (on.music.player_card(player)[0].description, on.music.queue_card(player, []).description):
+        assert '**Up next**, when you skip the stream or it ends' in text
+    library = on.bot.get_cog('Playlists')
+    assert [entry['id'] for entry in library.on_now(9)] == ['asked', player.from_radio()[0]['id']]

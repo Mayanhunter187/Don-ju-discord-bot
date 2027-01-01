@@ -39,6 +39,7 @@ MOST_PLAYED = re.compile(
     r"(?:\W+(?:songs?|tracks|music|ones|here|of|all|time))*\W*", re.IGNORECASE)
 
 
+NOTHING_ON = "There are no songs on to save. Live streams can't be kept."
 GONE = "There's no playlist called that anymore. `/playlists` shows them."
 
 
@@ -228,14 +229,14 @@ class Playlists(commands.Cog):
                                      description=f"**{discord.utils.escape_markdown(name)}** by {discord.utils.escape_markdown(saved['by_name'])}")
 
     def on_now(self, guild_id):
-        """What /save keeps: the song that's on and the ones waiting, and for a radio also what it played."""
+        """What /save keeps: the song that's on and the ones waiting, and for a radio also what it played. No live streams: they end."""
         player = self.music.players.get(guild_id)
         if not player:
             return []
         group = player.radio.group if player.radio else None
         songs = [*(song for song in player.history if group and song.get('group') == group),
                  *([player.current.data] if player.current else []), *player.queue._queue]
-        return list({song['id']: song for song in songs if song.get('id')}.values())[:PLAYLIST_MAX_SONGS]
+        return list({song['id']: song for song in songs if song.get('id') and not song.get('is_live')}.values())[:PLAYLIST_MAX_SONGS]
 
     async def most_played(self, guild_id):
         """The songs played most on this server, or on all of them while this one has too few."""
@@ -281,7 +282,7 @@ class Playlists(commands.Cog):
     async def save(self, interaction: discord.Interaction, name: str):
         songs = self.on_now(interaction.guild.id)
         if not songs:
-            return await interaction.response.send_message(err("Nothing is on, so there's nothing to save."), ephemeral=True)
+            return await interaction.response.send_message(err(NOTHING_ON), ephemeral=True)
         await interaction.response.defer()
         await self.keep_and_tell(interaction, name, songs)
 

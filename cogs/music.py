@@ -115,6 +115,7 @@ IDLE_CHECK_SECONDS = 15
 TICK_TRIES = 5  # failures in a row before the progress bar stands still
 HISTORY_SONGS = 20  # how far /back goes
 UP_NEXT_SHOWN = 15  # songs on the player card, and lines on the queue card
+AFTER_STREAM = ", when you skip the stream or it ends"
 GROUP_SHOWN = 10  # songs of one radio or playlist, when the player card shows the queue
 QUEUE_TEXT = 3600  # a card holds 3900 characters, and a heading and footer go with this
 NOTE_SECONDS = 60  # how long the player card says what someone just did
@@ -1503,11 +1504,11 @@ class Music(commands.Cog):
                 return f" • **{escape(shorten(song['requested_by'], 20))}**"
             return ''
 
-        coming = [f"`{i}.` {escape(song_name(song, 60))}{asked(song)}"
+        coming = [f"`{i}.` {escape(song_name(song, 60))}{' • `LIVE`' if song.get('is_live') else ''}{asked(song)}"
                   for i, song in enumerate(itertools.islice(waiting, UP_NEXT_SHOWN), 1)]
         if coming:
             more = len(waiting) - len(coming)
-            coming = ["**Up next**" + (", when you skip the stream or it ends" if live else ''), *coming,
+            coming = ["**Up next**" + (AFTER_STREAM if live else ''), *coming,
                       meta(f"and {more} more" if more > 0 else "and more from the radio" if player.radio else None,
                            listening and len(waiting) > 2 and f"Say \"skip song 2\" or \"skip songs 2 to {min(len(waiting), 5)}\"")]
         below = [line for line in (bar, note, status, *(['---', *coming] if coming else []),
@@ -2588,7 +2589,7 @@ class Music(commands.Cog):
             fmt += ''.join(f"{line}\n" for line in lines or () if line) + "\n"
 
         if upcoming:
-            fmt += "**Up next**\n"
+            fmt += f"**Up next**{AFTER_STREAM if current and current.data.get('is_live') else ''}\n"
         total_duration += sum(song.get('duration') or 0 for song in upcoming)
         # The numbers count songs, as on the player card, so a playlist or radio has several
         items = queue_items(upcoming)
@@ -2614,12 +2615,13 @@ class Music(commands.Cog):
             shown += len(item)
 
         total_tracks = len(upcoming) + (1 if current else 0)
+        streams = any(song.get('is_live') for song in [*([current.data] if current else []), *upcoming])
         time_str = None
         if total_duration > 0:
             mins, secs = divmod(int(total_duration), 60)
             time_str = f"{mins // 60}h {mins % 60}m" if mins >= 60 else f"{mins}m {secs}s"
         return card('queue', "Queue", fmt,
-                    meta(f"{total_tracks} song{'s' if total_tracks != 1 else ''}", time_str and f"{time_str} left",
+                    meta(f"{total_tracks} song{'s' if total_tracks != 1 else ''}", time_str and f"{time_str} {'without the live streams' if streams else 'left'}",
                          player.radio and "The radio keeps adding more"))
 
     @app_commands.command(name="queue", description="Shows the queue")
