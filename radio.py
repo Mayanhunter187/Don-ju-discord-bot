@@ -18,6 +18,7 @@ TASTE_MAX = 3
 PLAYS_KEPT = 200
 RADIOS_KEPT = 8
 RETRY_SECONDS = 60  # after YouTube gave nothing
+LONGEST = 600  # seconds; longer ones, like whole sets, only play when someone asks
 ARTISTS_KEPT = 200
 SONG_KEYS = ('id', 'title', 'webpage_url', 'duration', 'channel')
 FAMILIAR = 4  # songs they know to each new one, on someone's own radio

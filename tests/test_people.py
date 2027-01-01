@@ -439,3 +439,11 @@ async def test_the_menus_offer_my_radio(mine, monkeypatch):
     assert len(menu.offered) <= 25 and menu.to_components() and 'Stays off your radio' in tastecard.taste_card(mine.music, mine.music.people.taste(ME)).description
     await menu.play.callback(None)
     assert asked == [MY_RADIO]
+
+
+def test_a_whole_set_is_liked_but_not_played_on_a_radio():
+    taste = PersonTaste()
+    for video_id, duration in (('song', 200), ('set', 3600)):
+        taste.feel({'id': video_id, 'title': video_id, 'duration': duration, 'channel': 'DJ', 'webpage_url': 'x'}, ASKED)
+    assert {song['id'] for song in taste.top_songs()} == {'song', 'set'}
+    assert [song['id'] for song in taste.favourites(5)] == ['song']

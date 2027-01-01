@@ -207,6 +207,8 @@ PCM = b'\x01\x00' * 2 * hearing.FRAME_SAMPLES
     ("Don'Ju, mute.", ('volume', 'mute')),
     ("Don'Ju, skip 30 seconds.", ('seek', 'skip 30 seconds')),
     ("Don'Ju, go to 1:30.", ('seek', 'go to 1:30')),
+    ("Don'Ju, go to 1:10:30.", ('seek', 'go to 1:10:30')),
+    ("Don'Ju, go to an hour and ten minutes.", ('seek', 'go to an hour and ten minutes')),
     ("Don'Ju, forward thirty seconds.", ('seek', 'forward thirty seconds')),
     ("Don'Ju, go back ten seconds.", ('seek', 'go back ten seconds')),
     ("Don'Ju, jump to number three.", ('jump', 'number three')),
@@ -249,7 +251,7 @@ def test_pick_item(said, expected):
     assert pick_item(TITLES, said) == expected
 
 @pytest.mark.parametrize('said, expected', [
-    ('1:30', 90), ('90', 90), ('+30', 130), ('-30', 70), ('go to 1:30', 90), ('skip 30 seconds', 130), ('forward thirty seconds', 130),
+    ('1:30', 90), ('1:10:30', 4230), ('go to an hour and ten minutes', 4200), ('skip 2 hours', 7300), ('90', 90), ('+30', 130), ('-30', 70), ('go to 1:30', 90), ('skip 30 seconds', 130), ('forward thirty seconds', 130),
     ('go back ten seconds', 90), ('rewind 5 minutes', 0), ('go to one minute and twenty seconds', 80), ('skip to 40 seconds', 40),
     ('ahead a minute', 160), ('the chorus', None),
 ])
@@ -1290,3 +1292,21 @@ def test_progress_bar(monkeypatch, position, knob):
     parts = style.progress_bar(position, 100).strip('[]').split('][')
     assert len(parts) == style.BAR_LENGTH
     assert parts.index('bar_knob') == knob
+
+
+@pytest.mark.parametrize('search, expected', [('Fred Again', 'song'), ('Fred Again boiler room', 'set'), ('Fred Again live set', 'set')])
+async def test_a_voice_search_gets_a_whole_set_only_if_it_sounds_like_one(search, expected, monkeypatch):
+    async def extract_info(query, **kwargs):
+        return {'entries': [{'id': 'set', 'duration': 3600}, {'id': 'song', 'duration': 200}]}
+
+    async def ignore(**kwargs):
+        pass
+
+    async def queue_song(interaction, url, **kwargs):
+        queued.append(url.split('=')[1])
+
+    queued = []
+    monkeypatch.setattr(music, 'extract_info', extract_info)
+    cog = SimpleNamespace(queue_song=queue_song)
+    await music.Music.play_first(cog, SimpleNamespace(edit_original_response=ignore), search)
+    assert queued == [expected]

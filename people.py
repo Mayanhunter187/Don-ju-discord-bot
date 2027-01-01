@@ -9,7 +9,7 @@ import logging
 import random
 import time
 
-from radio import TASTE_MAX, about, artist_of, keep, plain, title_key
+from radio import LONGEST, TASTE_MAX, about, artist_of, keep, plain, title_key
 
 log = logging.getLogger(__name__)
 
@@ -111,7 +111,7 @@ class PersonTaste:
 
     def favourites(self, amount):
         """Songs they like in a different order each time, the most liked ones mostly first."""
-        songs = self.top_songs()
+        songs = [song for song in self.top_songs() if (song.get('duration') or 0) <= LONGEST]
         order = {song['id']: random.random() ** (1 / self.points(self.songs[song['id']])) for song in songs}
         return sorted(songs, key=lambda song: -order[song['id']])[:amount]
 

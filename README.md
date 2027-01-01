@@ -33,7 +33,8 @@ downloaded once and cached on disk, and the queue survives restarts.
 | `/sync` | Clear guild-specific commands (admin only) |
 | `/help` | List commands |
 
-Songs longer than 10 minutes are refused. Playlists have to be public or unlisted;
+Anything up to 1.5 hours plays, so whole DJ sets do too; radios keep to songs of up to 10 minutes.
+Streams that are live right now are refused until the recording is up. Playlists have to be public or unlisted;
 a link to a song inside a playlist (`watch?v=...&list=...`) plays just that song.
 
 What's playing is one message, the player card, with buttons for most of the above.

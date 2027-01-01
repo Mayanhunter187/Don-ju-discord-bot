@@ -23,7 +23,8 @@ COUNTS = {word: n for n, words in enumerate((
 
 TENS = {'thirty': 30, 'forty': 40, 'fifty': 50, 'sixty': 60, 'seventy': 70, 'eighty': 80, 'ninety': 90, 'hundred': 100}
 AMOUNT = r"(?:\d+|a|an|" + '|'.join([*COUNTS, *TENS]) + ")"
-TIME = r"(?:\d+:\d\d|" + AMOUNT + r"\W+(?:minutes?|mins?|seconds?|secs?)(?:\W+(?:and\W+)?" + AMOUNT + r"\W+(?:seconds?|secs?))?)"
+SPAN = AMOUNT + r"\W+(?:hours?|hrs?|minutes?|mins?|seconds?|secs?)"
+TIME = r"(?:\d+(?::\d\d){1,2}|" + SPAN + r"(?:\W+(?:and\W+)?" + SPAN + r")*)"
 ONE_NUMBER = r"(?:(?:songs?|tracks?|numbers?)\W+)*(?:\d+|" + '|'.join(COUNTS) + r")\b"
 MORE_NUMBERS = r"(?:(?:\W+(?:to|through|thru|until|till|and)\W+|\s*[-–,&]\s*(?:and\W+)?)" + ONE_NUMBER + ")"
 # What may follow "shuffle", "clear" and "undo"
@@ -235,10 +236,10 @@ def new_volume(said, now):
 def seek_target(said, position):
     """Where in the song "1:30", "+30" or "back twenty seconds" means, in seconds. None if it's no time."""
     said = said.strip().lower()
-    if clock := re.search(r"(\d+):(\d\d)", said):
-        seconds = int(clock[1]) * 60 + int(clock[2])
-    elif parts := re.findall(r"(\w+)\W+(min|sec)", said):
-        seconds = sum(amount(number) * (60 if unit == 'min' else 1) for number, unit in parts)
+    if clock := re.search(r"(?:(\d+):)?(\d+):(\d\d)", said):
+        seconds = int(clock[1] or 0) * 3600 + int(clock[2]) * 60 + int(clock[3])
+    elif parts := re.findall(r"(\w+)\W+(hour|hr|min|sec)", said):
+        seconds = sum(amount(number) * {'hour': 3600, 'hr': 3600, 'min': 60, 'sec': 1}[unit] for number, unit in parts)
     elif plain := re.fullmatch(r"[+-]?\s*(\d+)\s*s?", said):
         seconds = int(plain[1])
     else:

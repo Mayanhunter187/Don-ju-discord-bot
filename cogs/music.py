@@ -30,7 +30,7 @@ from phrases import MY_RADIO, new_volume, seek_target, skip_count, song_numbers
 from playercard import PlayerButtons, player_rows
 import radiomenu
 import tastecard
-from radio import BATCH, FAMILIAR, LOW, POOL_MAX, RETRY_SECONDS, Radio, Taste, about, artist_of, plain
+from radio import BATCH, FAMILIAR, LONGEST, LOW, POOL_MAX, RETRY_SECONDS, Radio, Taste, about, artist_of, plain
 from stats import Stats
 from style import NO_MENTIONS, card, decorate, err, escape, icon, meta, panel, progress_bar, reply
 
@@ -74,8 +74,12 @@ PRELOAD_TIMEOUT = 10
 CACHE_MAX_BYTES = int(os.getenv('CACHE_MAX_BYTES', 4 * 1024**3))
 CACHE_TEMP_SUFFIXES = ('.part', '.ytdl', '.temp')
 
-# Songs longer than this are refused
-MAX_SONG_SECONDS = 600
+# Anything longer than this is refused. Long enough for a DJ set; a radio plays only songs (LONGEST in radio.py)
+MAX_SONG_SECONDS = 90 * 60
+MAX_LENGTH = f"{MAX_SONG_SECONDS / 3600:g} hours"
+# Searches by voice that may mean a long video. Others get a song if there is one
+LONG_ONES = re.compile(r"\b(?:sets?|mix(?:es|tape)?|live|boiler rooms?|broadcasts?|concerts?|festivals?|sessions?|full|albums?|hours?|podcasts?|essential)\b",
+                       re.IGNORECASE)
 
 # A playlist adds at most this many songs
 PLAYLIST_MAX_SONGS = 100
@@ -132,10 +136,11 @@ def cached_first(results):
     return sorted(results, key=lambda song: not song['is_cached'])
 
 def fmt_duration(seconds):
-    """m:ss, or ? when the length is unknown (live streams have none)."""
+    """m:ss or h:mm:ss, or ? when the length is unknown (live streams have none)."""
     if seconds is None:
         return "?"
-    return f"{int(seconds // 60)}:{int(seconds % 60):02d}"
+    minutes, seconds = divmod(int(seconds), 60)
+    return f"{minutes // 60}:{minutes % 60:02d}:{seconds:02d}" if minutes >= 60 else f"{minutes}:{seconds:02d}"
 
 def fmt_count(number):
     """950, 29.2K, 3.8M"""
@@ -177,11 +182,13 @@ def song_heading(song, limit=100):
     return shorten(title, limit)
 
 def check_length(song):
-    """Refuse songs longer than MAX_SONG_SECONDS."""
+    """Refuse songs longer than MAX_SONG_SECONDS, and streams that are still on: those have no end to download."""
+    if song.get('is_live') or song.get('live_status') in ('is_live', 'is_upcoming'):
+        raise ValueError(err("**That's live right now.** I can play it once the broadcast is over and YouTube has the recording."))
     duration = song.get('duration')
     if duration and duration > MAX_SONG_SECONDS:
         raise ValueError(err(f"**That song is too long.** It's {fmt_duration(duration)}, and the limit is "
-                             f"{MAX_SONG_SECONDS // 60} minutes."))
+                             f"{MAX_LENGTH}."))
 
 def is_playlist_url(url):
     """True for a link to a YouTube playlist itself, not to a song inside one."""
@@ -211,7 +218,7 @@ def youtube_video_id(url):
             video_id = path[1]
     return video_id if video_id and re.fullmatch(r'[0-9A-Za-z_-]{11}', video_id) else None
 
-def playlist_songs(entries, limit=POOL_MAX):
+def playlist_songs(entries, limit=POOL_MAX, longest=LONGEST):
     """The playable songs of a playlist, up to the limit, and how many were passed over.
 
     Private and deleted videos and live streams have no length. The songs hold
@@ -223,7 +230,7 @@ def playlist_songs(entries, limit=POOL_MAX):
         if len(songs) == limit:
             break
         duration = entry.get('duration')
-        if not entry.get('id') or not duration or duration > MAX_SONG_SECONDS:
+        if not entry.get('id') or not duration or duration > longest:
             skipped += 1
             continue
         songs.append({
@@ -265,8 +272,8 @@ def artist_names(search):
     return [name for name in dict.fromkeys(map(str.strip, names)) if name][:ARTISTS_MAX]
 
 def playable(entry):
-    """Long enough to be a song, and short enough to play."""
-    return bool(entry.get('id')) and RADIO_MIN_SECONDS <= (entry.get('duration') or 0) <= MAX_SONG_SECONDS
+    """Long enough to be a song, and short enough for a radio."""
+    return bool(entry.get('id')) and RADIO_MIN_SECONDS <= (entry.get('duration') or 0) <= LONGEST
 
 def take_turns(rows):
     """The first of each row, then the second of each, and so on, without repeats."""
@@ -281,7 +288,7 @@ def artist_mix(artist, found, mixes):
     # One from each mix in turn, so no single song decides the rest
     for entry in [*found, *(entry for row in itertools.zip_longest(*mixes) for entry in row if entry)]:
         title = plain(re.sub(r'[(\[].*?[)\]]', '', entry.get('title') or '')).replace(plain(artist), '') or entry.get('id')
-        if not RADIO_MIN_SECONDS <= (entry.get('duration') or 0) <= MAX_SONG_SECONDS or title in seen or entry['id'] in seen:
+        if not RADIO_MIN_SECONDS <= (entry.get('duration') or 0) <= LONGEST or title in seen or entry['id'] in seen:
             continue
         seen.update((title, entry['id']))
         (own if by_artist(entry, artist) else similar).append(entry)
@@ -300,7 +307,7 @@ def genre_mix(mixes):
     songs, channels = [], Counter()
     for entry in order:
         channel = (entry.get('channel') or entry['id']).removesuffix(' - Topic')
-        if RADIO_MIN_SECONDS <= (entry.get('duration') or 0) <= MAX_SONG_SECONDS and channels[channel] < GENRE_SONGS_PER_CHANNEL:
+        if RADIO_MIN_SECONDS <= (entry.get('duration') or 0) <= LONGEST and channels[channel] < GENRE_SONGS_PER_CHANNEL:
             channels[channel] += 1
             songs.append(entry)
     # The best ones first, but not in the same order each time
@@ -1498,7 +1505,7 @@ class Music(commands.Cog):
                 log.info(f"Could not read a playlist: {e}")
                 failed = True
                 continue
-            songs, skipped = playlist_songs(data['entries'], PLAYLIST_MAX_SONGS)
+            songs, skipped = playlist_songs(data['entries'], PLAYLIST_MAX_SONGS, MAX_SONG_SECONDS)
             # Some that a search finds hold one long mix, or nothing that can be played
             if len(songs) >= (PLAYLIST_FOUND_MIN if named else 1):
                 break
@@ -1509,7 +1516,7 @@ class Music(commands.Cog):
             elif failed:
                 message = "Couldn't read that playlist. It has to be public or unlisted, not private."
             else:
-                message = f"No playable songs in that playlist (the limit is {MAX_SONG_SECONDS // 60} minutes per song)."
+                message = f"No playable songs in that playlist (the limit is {MAX_LENGTH} per song)."
             await interaction.edit_original_response(content=err(message))
             return
 
@@ -1602,7 +1609,7 @@ class Music(commands.Cog):
         """Songs someone likes, with a few new ones. ValueError says why there's no such radio."""
         if not await self.people.load([user.id]):
             raise ValueError(tastecard.STORE_DOWN)
-        if len(self.people.taste(user.id).top_songs()) < RADIO_MIN:
+        if len(self.people.taste(user.id).favourites(RADIO_MIN)) < RADIO_MIN:
             raise ValueError("I don't know what you like yet. Ask for a few songs first, and let the ones you like play to the end.")
         name = discord.utils.escape_markdown(user.display_name)
         return SimpleNamespace(recipe={'person': user.id, 'seeds': []}, name=f"{user.display_name}'s radio", title="Your own radio",
@@ -1880,7 +1887,7 @@ class Music(commands.Cog):
                      meta("Keeps going until \"stop the radio\" or `/skip playlist`") if radio else
                      meta(f"{added} song{'' if added == '1' else 's'} added"),
                      meta(kind == 'playlist' and len(songs) == PLAYLIST_MAX_SONGS and f"Up to {PLAYLIST_MAX_SONGS} songs at a time",
-                          skipped and f"Skipped {skipped} unavailable or over {MAX_SONG_SECONDS // 60} minutes"))
+                          skipped and f"Skipped {skipped} unavailable or over {MAX_LENGTH}"))
         await announce(interaction, embed)
 
         # The status message was only for the requester; remove it
@@ -1900,7 +1907,8 @@ class Music(commands.Cog):
         if not chosen:
             cached = [video_id for video_id, _, _ in cached_audio() if os.path.exists(info_file(video_id))]
             random.shuffle(cached)
-            info = next((info for info in map(read_info, cached) if info and info.get('webpage_url')), None)
+            info = next((info for info in map(read_info, cached) if info and info.get('webpage_url')
+                         and (info.get('duration') or 0) <= LONGEST), None)
             if not info:
                 return await interaction.response.send_message(err('No cached songs available!'), ephemeral=True)
             search = info['webpage_url']
@@ -1960,7 +1968,9 @@ class Music(commands.Cog):
             log.info(f"Search failed: {e}")
             await interaction.edit_original_response(content=err("The search failed. Try again in a moment."))
             return
-        songs, _ = playlist_songs(data.get('entries') or [])
+        songs, _ = playlist_songs(data.get('entries') or [], longest=MAX_SONG_SECONDS)
+        if not LONG_ONES.search(search):
+            songs.sort(key=lambda song: song['duration'] > LONGEST)
         if not songs:
             await interaction.edit_original_response(content=err(f"Couldn't find anything for: **{shorten(search, 200)}**"))
             return

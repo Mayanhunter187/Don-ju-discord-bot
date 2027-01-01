@@ -81,7 +81,7 @@ def test_search_results_keep_youtube_order_with_cached_first():
 
 
 def test_fmt_duration():
-    assert [music.fmt_duration(s) for s in (None, 0, 61, 599.6)] == ['?', '0:00', '1:01', '9:59']
+    assert [music.fmt_duration(s) for s in (None, 0, 61, 599.6, 3599, 4325)] == ['?', '0:00', '1:01', '9:59', '59:59', '1:12:05']
 
 
 def test_shorten():
@@ -89,11 +89,11 @@ def test_shorten():
     assert music.shorten('abcdefg', 6) == 'abc...'
 
 
-def test_check_length_refuses_songs_over_ten_minutes():
-    music.check_length({'duration': 600})
+def test_check_length_refuses_what_is_over_an_hour_and_a_half():
+    music.check_length({'duration': 5400, 'live_status': 'was_live'})
     music.check_length({})
-    with pytest.raises(ValueError, match='10:01'):
-        music.check_length({'duration': 601})
+    with pytest.raises(ValueError, match='1:30:01'):
+        music.check_length({'duration': 5401})
 
 
 def test_cached_audio_and_read_info(songs):
@@ -200,7 +200,7 @@ async def test_a_playlist_song_is_looked_up_once_and_keeps_its_requester(songs, 
 
 async def test_a_too_long_song_is_not_downloaded(songs, monkeypatch):
     async def song_info(url):
-        return {'id': 'a', 'ext': 'webm', 'duration': 601}
+        return {'id': 'a', 'ext': 'webm', 'duration': 5401}
 
     async def download(info):
         raise AssertionError('downloaded')
@@ -233,7 +233,7 @@ class FakeInteraction:
 async def test_queue_playlist_adds_songs_in_order_and_prefetches_only_the_next(monkeypatch):
     async def playlist_info(url):
         return {'title': 'Mix', 'webpage_url': url, 'playlist_count': 100,
-                'entries': [entry('a'), entry('b'), entry('long', 900), entry('c')]}
+                'entries': [entry('a'), entry('b'), entry('long', 5401), entry('c')]}
 
     monkeypatch.setattr(music, 'playlist_info', playlist_info)
     music_cog = full_cog(playing=object())
@@ -251,7 +251,7 @@ async def test_queue_playlist_adds_songs_in_order_and_prefetches_only_the_next(m
     assert {song['requested_by'] for song in queued} == {'me'}
     assert prefetched == ['a']
     assert '3 of 100 songs added' in interaction.sent[0].description
-    assert 'Skipped 1 unavailable or over 10 minutes' in interaction.sent[0].description
+    assert 'Skipped 1 unavailable or over 1.5 hours' in interaction.sent[0].description
     assert interaction.status is None
 
 
@@ -716,3 +716,16 @@ def test_titles_on_cards(title, channel, name, heading):
 
 def test_a_title_cannot_format_the_card():
     assert music.link('a [b](c) *d*', 'u') == r'[a \[b\](c) \*d\*](u)' and music.decorate('x_y') == r'x\_y'
+
+
+@pytest.mark.parametrize('song', [{'is_live': True}, {'live_status': 'is_live'}, {'live_status': 'is_upcoming'}])
+def test_a_stream_that_is_still_on_is_refused(song):
+    with pytest.raises(ValueError, match='live right now'):
+        music.check_length(song)
+
+def test_whole_sets_play_from_a_playlist_but_not_on_a_radio():
+    entries = [entry('song'), entry('set', 3600), entry('longer', 5401)]
+    assert [song['id'] for song in music.playlist_songs(entries)[0]] == ['song']
+    songs, skipped = music.playlist_songs(entries, music.PLAYLIST_MAX_SONGS, music.MAX_SONG_SECONDS)
+    assert [song['id'] for song in songs] == ['song', 'set'] and skipped == 1
+    assert not music.playable(entry('set', 3600)) and music.playable(entry('song'))
