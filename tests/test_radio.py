@@ -9,7 +9,7 @@ import playercard
 import radiomenu
 from cogs import music, playlists
 from phrases import parse_command
-from radio import BATCH, LOW, Radio, Taste, vibe_named
+from radio import BATCH, FEWER, LOW, Radio, Taste, vibe_named
 from style import panel
 from tests.test_voice import ME, names, room, say, song  # noqa: F401 (room is a fixture)
 
@@ -144,12 +144,41 @@ async def test_an_early_skip_counts_and_a_late_one_does_not(on):
     assert on.music.taste(9).artists
 
 async def test_less_of_an_artist(on):
-    said = await say(on, "Don'Ju, less sub lime")
+    said = await say(on, "Don'Ju, no more sub lime")
     await settle()
-    assert 'less Sublime' in said and len(on.queue()) == LOW + BATCH  # the one swapped, and the next five
+    assert 'no more Sublime' in said and len(on.queue()) == LOW + BATCH  # the one swapped, and the next five
     assert not any(entry['channel'] == 'Sublime' for entry in [*on.player.queue._queue, *on.player.radio.pool])
     on.player.radio = None
     assert "no radio on" in await say(on, "Don'Ju, less Sublime")
+
+async def test_less_is_not_none(on):
+    waiting = [tune(f'w{i}', 'Sublime') | {'group': on.player.radio.group} for i in range(4)]
+    on.player.queue._queue.extend(waiting)
+    said = await say(on, "Don'Ju, less Sublime")
+    await settle()
+    assert 'less Sublime' in said and 'now and then' in said and on.player.radio.bias == {'Sublime': FEWER}
+    for _ in range(3):  # also later on
+        songs = [entry['channel'] for entry in on.player.queue._queue]
+        assert len(songs) >= BATCH and songs.count('Sublime') in (1, 2)
+        on.player.queue._queue.clear()
+        on.music.keep_radio_going(on.player, now=True)
+        await settle()
+    await say(on, "Don'Ju, no more Sublime")
+    assert on.player.radio.bias == {'Sublime': -1}
+
+async def test_more_is_mixed_in(on):
+    """"I don't want the entire radio to be a sublime. Just elements of that"."""
+    async def find_radio(what):
+        return types.SimpleNamespace(recipe={'artists': ['Rebelution']}, name='Rebelution', songs=[tune(f'r{i}', 'Rebelution') for i in range(20)])
+
+    on.music.find_radio = find_radio
+    await say(on, "Don'Ju, more Rebelution")
+    for _ in range(3):
+        songs = [entry['channel'] for entry in on.player.queue._queue]
+        assert len(songs) >= BATCH and 2 <= songs.count('Rebelution') <= 3
+        on.player.queue._queue.clear()
+        on.music.keep_radio_going(on.player, now=True)
+        await settle()
 
 async def test_more_of_an_artist(on):
     async def find_radio(what):
@@ -159,7 +188,7 @@ async def test_more_of_an_artist(on):
     on.music.find_radio = find_radio
     assert 'more KBong' in await say(on, "Don'Ju, play more KBong")
     await settle()
-    assert on.queue() == ['k0', 'k1', 'k2', 'k3', 'k4']
+    assert on.queue() == ['k0', 's1', 'k1', 'u2', 's3']  # mixed in
 
 def test_like_whom():
     assert music.like_whom('chill reggae like Stick Figure') == 'Stick Figure' and music.like_whom('songs like Badfish') == 'Badfish'
@@ -319,7 +348,7 @@ async def test_a_radio_whose_songs_fail_gives_up(on):
     await on.player.failed()
     assert on.player.radio is None and not on.queue()
 
-async def test_more_of_a_genre_comes_first_even_if_it_was_found_before(on):
+async def test_more_of_a_genre_is_mixed_in_even_if_it_was_found_before(on):
     radio = on.player.radio
     late = radio.pool[-3:]
 
@@ -329,7 +358,7 @@ async def test_more_of_a_genre_comes_first_even_if_it_was_found_before(on):
     on.music.find_radio = find_radio
     await say(on, "Don'Ju, play more dub")
     await settle()
-    assert set(on.queue()) == {*ids(late), 'd1', 'd2'}
+    assert on.queue()[0] == late[0]['id'] and len({*on.queue()} & {*ids(late), 'd1', 'd2'}) == 3
 
 def mix_of(monkeypatch, *songs):
     async def song_mix(video_id):
@@ -399,7 +428,7 @@ async def test_steering_while_the_queue_repeats(on):
     on.player.repeat = 'queue'
     on.player.queue._queue.clear()
     on.player.queue._queue.extend(dict(tune(name, artist), group=on.player.radio.group) for name, artist in (('q1', 'Sublime'), ('q2', 'KBong')))
-    await say(on, "Don'Ju, less Sublime")
+    await say(on, "Don'Ju, no more Sublime")
     await settle()
     assert on.queue() == ['q2']
 
@@ -528,7 +557,7 @@ async def test_starting_a_radio_with_nothing_on_plays_the_last_one(on):
     assert asked == ['Sublime']
 
 async def test_the_card_says_which_radio_is_on(on):
-    on.player.radio.bias = {'Sublime': -1, 'KBong': 1}
+    on.player.radio.bias = {'Sublime': FEWER, 'KBong': 1}
     embed, rows = on.music.player_card(on.player)
     assert embed.description.endswith('\n---\n📻 **Radio:** Stick Figure')
     assert 'Less Sublime  •  More KBong' in radiomenu.menu_card(on.music, 9).description

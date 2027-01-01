@@ -210,3 +210,11 @@ async def test_headings_say_who_did_it(room):  # noqa: F811
                           ('skip 2', 'Me skipped 2 songs'), ('undo', 'Me brought back 2 songs'), ('stop', 'Me stopped the music')):
         await voice.Voice.ask.callback(room.voice, typed(room)[0], said)
         assert heading in room.channel.messages[-1].text, said
+
+
+async def test_my_radio_only_when_they_ask_for_theirs(room, ran, server):  # noqa: F811
+    server.says = '["play my radio"]'
+    await room.voice.respond(*heard(room, 'tickle my tanked'))  # what the speech model made of a mumble
+    assert [command[0] for command, _ in ran] == ['unknown']
+    await room.voice.respond(*heard(room, 'put something on that I like, you know, songs for me'))
+    assert ran[-1][0][0] == 'myradio'

@@ -137,6 +137,7 @@ RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
     ('more', ONE_WISH + WANT + r"(?:(?:add|put|mix|throw)\W+(?:in\W+)?)" + SOME_MORE
              + r"(?!(?:songs?|music|like|similar|volume|stuff|than|to)\b)(?!.*\W(?:to|in|into|on)\W)(?!.*\W(?:next|after this)\b)(.+)"),
     ('more', r"(?:play\W+)?(?:(?:some|a bit|a little|a lot)\W+)*more\W+(?:(?:of|songs by|music by|from)\W+)?(?!(?:songs?|music|like|similar|volume|stuff|than)\b)(.+)"),
+    ('less', r"(no more\W+(?!than\b)(?!.*\b(?:this|that|it|these|those|like)\b).+)"),
     ('less', r"(?:(?:play\W+)?(?:less|fewer)|no more|not so much)\W+(?!than\b)(?:(?:of|songs by|music by|from)\W+)?(.+)"),
     # "play stick figure radio", but not "play a song on the radio" or the song Car Radio
     ('radio', r"(?:play|put on)\W+(?:(?:me|us)\W+)?(?:(?:a|an|some)\W+)?(?!car\W+radio)"

@@ -135,7 +135,7 @@ def menu_card(music, guild_id):
     name = escape(tidy(radio.name.removeprefix('📻 ')))
     return card('radio', "Edit radio", f"Playing now: **{'songs like ' if 'song' in radio.recipe else ''}{name}**",
                 "Pick a mood for it, or switch to something else. It changes for everyone listening.",
-                meta(*(f"{'More' if way > 0 else 'Less'} {escape(artist)}" for artist, way in radio.bias.items())))
+                meta(*(f"{'More' if way > 0 else 'No' if way <= -1 else 'Less'} {escape(artist)}" for artist, way in radio.bias.items())))
 
 
 async def show(music, interaction):

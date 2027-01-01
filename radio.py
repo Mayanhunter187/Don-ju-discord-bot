@@ -10,6 +10,7 @@ from collections import Counter
 BATCH = 5  # songs queued at a time
 LOW = 1  # get more when this few of them are waiting
 POOL_MAX = 60  # found, not played yet
+FEWER = -0.5  # how much an artist counts that people want less of: one in each batch
 PAST_MAX = 60  # played, to go back to when YouTube has nothing new
 HEARD_MAX = 400
 SAME_ARTIST = 2  # songs in a batch by an artist the radio isn't about
@@ -157,7 +158,7 @@ class Radio:
         self.past = list(past)
         self.heard = list(heard)  # ids and titles, so nothing comes twice
         self.good = list(good)  # songs played to the end; more is found from these
-        self.bias = dict(bias or {})  # artist -> 1 for more, -1 for less
+        self.bias = dict(bias or {})  # artist -> 1 for more, FEWER, or -1 for none
         self.filling = False
         self.retry_at = 0
         self.turning = None  # the last vibe someone picked, while it's looked up
@@ -192,22 +193,28 @@ class Radio:
         self.pool = [song for song in self.pool if song['id'] not in keys and title_key(song) not in keys]
 
     def unwanted(self, song):
-        return any(way < 0 and about(song, name) for name, way in self.bias.items())
+        return any(way <= -1 and about(song, name) for name, way in self.bias.items())
+
+    def fewer(self, song):
+        """Whether people want less of whoever this is by, but not none."""
+        return any(way == FEWER and about(song, name) for name, way in self.bias.items())
 
     def take(self, taste, amount=BATCH, first=False, ahead=()):
         """The next songs: in the order they were found, shifted by what people like.
 
         first: start with the first one. ahead: ids of songs that go before the others.
         """
-        favourites = {plain(name) for name in [*self.recipe.get('artists', []), *(name for name, way in self.bias.items() if way > 0)]}
+        asked = {plain(name) for name in self.recipe.get('artists', [])}  # what the radio is about
+        favourites = asked | {plain(name) for name, way in self.bias.items() if way > 0}
 
         def place(entry):
             index, song = entry
             wanted = sum(way for name, way in self.bias.items() if about(song, name))
             liked = taste.score(song)
-            if plain(artist_of(song)) in favourites:
+            if plain(artist_of(song)) in favourites and not self.fewer(song):
                 liked = max(liked, 0)  # someone asked for this artist
-            return song['id'] not in ahead, index - WEIGHT * (liked + wanted)
+            # The ones ahead were put in order on purpose
+            return (False, index) if song['id'] in ahead else (True, index - WEIGHT * (liked + wanted))
 
         chosen = self.pool[:1] if first else []
         fits = [song for _, song in sorted(enumerate(self.pool), key=place)
@@ -220,7 +227,8 @@ class Radio:
             artist = plain(artist_of(song))
             if len(chosen) == amount:
                 break
-            if artist and artist not in favourites and counts[artist] >= SAME_ARTIST:
+            most = 1 if self.fewer(song) else len(fits) if artist in asked else SAME_ARTIST
+            if artist and counts[artist] >= most:
                 later.append(song)
                 continue
             counts[artist] += 1

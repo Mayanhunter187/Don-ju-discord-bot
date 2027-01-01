@@ -49,6 +49,9 @@ Songs that were played stay in the chat, in a **Played** message above the playe
 (`played.py`): who queued each one, who skipped it, **More like this** to steer the radio
 towards it (or start one), and a list to play one again.
 
+"More Sublime" mixes them into the radio, "less Sublime" means one now and then, and "no more
+Sublime" leaves them off.
+
 A radio learns (`radio.py`): a song skipped in its first 30 seconds isn't played by a radio
 again and counts against its artist, one that's replayed counts for them. This is kept per
 server.

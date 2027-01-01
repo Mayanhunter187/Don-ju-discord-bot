@@ -147,6 +147,7 @@ PCM = b'\x01\x00' * 2 * hearing.FRAME_SAMPLES
     ("Don'Ju, put this on repeat.", ('repeat', 'song')),
     ("Don'Ju, play more stick figure.", ('more', 'stick figure')),
     ("Don'Ju, less Sublime.", ('less', 'Sublime')),
+    ("Don'Ju, no more Sublime.", ('less', 'no more Sublime')),
     ("Don'Ju, turn off the radio.", ('skip', 'radio')),
     ("Don'Ju, turn the radio off.", ('skip', 'radio')),
     ("Don'Ju, radio off.", ('skip', 'radio')),

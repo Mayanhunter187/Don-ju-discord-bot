@@ -32,7 +32,7 @@ from playercard import PlayerButtons, player_rows
 import played
 import radiomenu
 import tastecard
-from radio import BATCH, FAMILIAR, LONGEST, LOW, POOL_MAX, RETRY_SECONDS, VIBES, Radio, Taste, about, artist_of, plain, vibe_named
+from radio import BATCH, FAMILIAR, FEWER, LONGEST, LOW, POOL_MAX, RETRY_SECONDS, VIBES, Radio, Taste, about, artist_of, plain, vibe_named
 from stats import Stats
 from style import MENU_SECONDS, NO_MENTIONS, card, decorate, err, escape, icon, meta, panel, progress_bar, reply, tidy
 
@@ -1135,6 +1135,9 @@ def cannot_join(channel, me):
 # These only show something, so they work from anywhere. /leave has its own rule.
 OPEN_TO_ALL = {'queue', 'stats', 'cache', 'playing', 'mytaste', 'leave'}
 
+# "no more Sublime" leaves them off, "less Sublime" doesn't
+NONE_OF = re.compile(r"(?:no more|none of|no)\W+(?:(?:of|songs by|music by|from)\W+)?", re.IGNORECASE)
+
 class Music(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
@@ -2083,10 +2086,13 @@ class Music(commands.Cog):
             if not song:
                 self.people.feel(interaction.user.id, {'channel': artist}, MORE)
             radio.bias = {other: way for other, way in radio.bias.items() if plain(other) != plain(artist)} | {artist: 1}
+        if not song:  # mixed in with what the radio already had, not in place of it
+            new = {other['id'] for other in songs}
+            songs = take_turns([songs, [other for other in [*player.from_radio(), *radio.pool] if other['id'] not in new]])
         await self.steered(interaction, f"More {name}", None, self.retune(player, songs[:BATCH * 4]))
 
-    @app_commands.command(name="less", description="Skips this song and what's like it, or keeps an artist off the radio")
-    @app_commands.describe(what="An artist, or \"this\" for the one that's playing")
+    @app_commands.command(name="less", description="Skips this song and what's like it, or plays less of an artist")
+    @app_commands.describe(what="An artist, \"no more\" and an artist for none at all, or \"this\" for the one that's playing")
     async def less(self, interaction: discord.Interaction, what: str):
         what = LIKE_THIS.sub('', what.strip())
         player = self.players.get(interaction.guild.id)
@@ -2097,6 +2103,8 @@ class Music(commands.Cog):
             if not player.current:
                 return await interaction.response.send_message(err("Nothing is playing right now!"), ephemeral=True)
             return await self.less_like_this(interaction, player, THIS_ARTIST.fullmatch(what))
+        none = NONE_OF.match(what)
+        what = NONE_OF.sub('', what, count=1) if none else what
         # Voice control writes names as they sound
         known = {plain(artist_of(song)): artist_of(song) for song in [
             *radio.past, *radio.pool, *([player.current.data] if player.current else [])]}
@@ -2108,10 +2116,14 @@ class Music(commands.Cog):
         if not plain(name):
             return await interaction.response.send_message(err("I don't know whose song this is."), ephemeral=True)
         await interaction.response.defer(ephemeral=True)
-        self.leave_off(radio, name)
-        if close:  # not whatever voice control made of it
+        self.lean(radio, name, -1 if none else FEWER)
+        if close and none:  # not whatever voice control made of it
             self.people.feel(interaction.user.id, {'channel': name}, LESS)
-        await self.steered(interaction, f"Less {shorten(name, 100)}", "I'll leave them off this radio.", self.retune(player))
+        # One of the waiting ones may stay when they only want less
+        waiting = [song['id'] for song in player.from_radio() if about(song, name)]
+        await self.steered(interaction, f"{'No more' if none else 'Less'} {shorten(name, 100)}",
+                           "I'll leave them off this radio." if none else "They'll still come by now and then.",
+                           self.retune(player, later=set(waiting[1:])))
 
     async def less_like_this(self, interaction, player, whole_artist):
         """Skip the song that's on, leave its artist off the radio, and play songs like it later."""
@@ -2122,7 +2134,7 @@ class Music(commands.Cog):
         # One bad song doesn't end a radio about its artist
         own = not whole_artist and any(about(song, name) for name in radio.recipe.get('artists', []))
         if plain(artist) and not own:
-            self.leave_off(radio, artist)
+            self.lean(radio, artist, -1)
         swapped = self.retune(player)
         # Before the search below, which can take a few seconds
         if interaction.guild.voice_client:
@@ -2138,8 +2150,8 @@ class Music(commands.Cog):
         await self.steered(interaction, f"Less {name}", "Skipped it. " + (
             f"I'll leave {escape(artist)} off this radio." if plain(artist) and not own else "Songs like it come later."), swapped)
 
-    def leave_off(self, radio, name):
-        radio.bias = {other: way for other, way in radio.bias.items() if plain(other) != plain(name)} | {name: -1}
+    def lean(self, radio, name, way):
+        radio.bias = {other: old for other, old in radio.bias.items() if plain(other) != plain(name)} | {name: way}
 
     async def songs_like(self, song):
         """What YouTube plays after a song, without the song itself. Empty if it has nothing."""

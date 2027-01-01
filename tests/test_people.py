@@ -198,7 +198,8 @@ async def test_it_learns_from_what_people_do(on):  # noqa: F811
     await say(on, "Don'Ju, skip")
     on.player.playback_start_time -= 60
     await say(on, "Don'Ju, skip")  # late, so it says nothing
-    await say(on, "Don'Ju, less Sublime")
+    await say(on, "Don'Ju, less Sublime")  # less isn't dislike
+    await say(on, "Don'Ju, no more Sublime")
     assert feelings(on) == [(playing['id'], REPLAYED), (playing['id'], SKIPPED), ('Sublime', LESS)]
 
 async def test_a_finished_song_counts_for_who_was_there(on):  # noqa: F811
