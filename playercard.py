@@ -30,6 +30,7 @@ BUTTONS = {
     'endradio': ('stop', 2, False, lambda music, press: music.skip.callback(music, press, 'radio')),
     'mood': ('🎚️', 2, False, lambda music, press: show_moods(music, press)),
     'undo': ('undo', 2, False, lambda music, press: music.undo.callback(music, press)),
+    'playlists': ('playlist', 3, False, lambda music, press: music.bot.get_cog('Playlists').playlists.callback(music.bot.get_cog('Playlists'), press.interaction)),
 }
 MENU_SECONDS = 180
 
@@ -179,9 +180,9 @@ def player_rows(player, *, voice, listening):
     if player.current or player.loading:
         rows = [('back', 'pause', 'skip', 'stop'),
                 ('more', 'less', 'mood', 'radio', 'endradio') if player.radio else ('more', 'radio'),
-                ('queue', 'options')]
+                ('queue', 'playlists', 'options')]
     else:
-        rows = [['radio', *(['endradio'] if player.radio else []), *(['undo'] if player.dropped else []), *(['listen'] if voice else [])]]
+        rows = [['radio', 'playlists', *(['endradio'] if player.radio else []), *(['undo'] if player.dropped else []), *(['listen'] if voice else [])]]
     return [[Control(name, player, listening) for name in row] for row in rows]
 
 

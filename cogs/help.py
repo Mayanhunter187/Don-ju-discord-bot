@@ -60,7 +60,7 @@ class Help(commands.Cog):
                 ("clear", "Empty the queue, but let the song finish"),
                 ("undo", "Bring back what was last skipped, stopped, cleared or removed"),
                 ("save", "Save what's on as a playlist, or `/makeplaylist` about something"),
-                ("playlists", "Show the saved playlists, or `/deleteplaylist` one you made"),
+                ("playlists", "Play, change, make or delete the saved playlists"),
                 ("remove", "Remove a song, or a whole playlist or radio, from the queue"),
                 ("stats", "View listeners, songs played and songs cached, across every server")
             ]

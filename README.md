@@ -15,7 +15,7 @@ downloaded once and cached on disk, and the queue survives restarts.
 | `/playlist <name or url>` | Play a saved playlist, or one from YouTube, up to 100 songs |
 | `/save <name>` | Save what's on as a playlist: for a radio also what it played |
 | `/makeplaylist <about> [name]` | Make and save a playlist of about 25 songs about a genre, artists or a song, or "what we play most" |
-| `/playlists`, `/deleteplaylist <name>` | Show the saved playlists, or delete one you made |
+| `/playlists`, `/deleteplaylist <name>` | A menu to play, change and make saved playlists (also Playlists on the player card), or delete one you made. Anyone can add songs; the rest is for who made it and who manages the server. By voice: "add this to road trip" |
 | `/skip [count]` | Skip to the next song. A number skips several, `song 3` or `5-10` skips those numbers on the card, `playlist` the rest of the playlist or radio, `all` everything. |
 | `/pause`, `/resume` | Pause the song, and carry on |
 | `/back`, `/replay` | Go back to the previous song, or start this one over |

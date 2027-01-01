@@ -55,7 +55,7 @@ GUIDE = (
     "\n**Your own playlists**\n"
     "• **make a playlist of** a genre, artists or **what we play most**\n"
     "• **save this as** and a name, then **play the playlist** and that name\n"
-    "• **show the playlists**\n"
+    "• **add this to** and a playlist's name, **show the playlists**\n"
     "\n**Control**\n"
     "• **pause**, **resume**, **back**, **play it again**\n"
     "• **skip**, **skip 3** for the next three, **skip the playlist**, **skip all**\n"
@@ -472,6 +472,8 @@ class Voice(commands.Cog):
                 await music.less.callback(music, interaction, argument)
             elif name == 'saveplaylist' and self.library:
                 await self.library.save.callback(self.library, interaction, argument)
+            elif name == 'addto' and self.library:
+                await self.library.add_by_name(interaction, argument)
             elif name == 'playlists' and self.library:
                 await self.library.playlists.callback(self.library, interaction)
             elif name in ('remove', 'jump'):

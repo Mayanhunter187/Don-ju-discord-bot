@@ -140,6 +140,10 @@ PCM = b'\x01\x00' * 2 * hearing.FRAME_SAMPLES
     ("Don'Ju, make me a reggae playlist.", ('makeplaylist', 'reggae')),
     ("Don'Ju, save this as road trip.", ('saveplaylist', 'road trip')),
     ("Don'Ju, show the playlists.", ('playlists', '')),
+    ("Don'Ju, add this to road trip.", ('addto', 'road trip')),
+    ("Don'Ju, add this song to the road trip playlist.", ('addto', 'the road trip')),
+    ("Don'Ju, put it in the playlist called gym, please.", ('addto', 'gym')),
+    ("Don'Ju, put this on repeat.", ('repeat', 'song')),
     ("Don'Ju, play more stick figure.", ('more', 'stick figure')),
     ("Don'Ju, less Sublime.", ('less', 'Sublime')),
     ("Don'Ju, turn off the radio.", ('skip', 'radio')),
@@ -873,9 +877,9 @@ async def test_one_player_card(room):
     assert 'Volume 150%' in room.music.player_card(room.player)[0].description
     room.player.current = None
     embed, rows = room.music.player_card(room.player)
-    assert 'Nothing is playing' in embed.description and names(rows) == ['radio', 'listen']
+    assert 'Nothing is playing' in embed.description and names(rows) == ['radio', 'playlists', 'listen']
     room.player.dropped = [song('x')]
-    assert names(room.music.player_card(room.player)[1]) == ['radio', 'undo', 'listen']
+    assert names(room.music.player_card(room.player)[1]) == ['radio', 'playlists', 'undo', 'listen']
 
 async def test_the_bar_moves_every_second(room):
     await room.player.show_card()
@@ -923,7 +927,7 @@ def test_buttons_say_what_they_do(room):
     def options():
         return next(row for row in playercard.options_panel(room.music, 9).walk_children() if isinstance(row, discord.ui.ActionRow)).children
 
-    assert labels() == ['Back', 'Pause', 'Skip', 'Stop', 'Keep playing songs like this', 'Pick a radio', 'Queue', 'Options', 'Shuffle', 'Repeat', 'Stop listening']
+    assert labels() == ['Back', 'Pause', 'Skip', 'Stop', 'Keep playing songs like this', 'Pick a radio', 'Queue', 'Playlists', 'Options', 'Shuffle', 'Repeat', 'Stop listening']
     room.player.paused_at, room.player.repeat = 1, 'song'
     room.music.prefs(9).on = False
     assert {'Resume', 'Repeating song', 'Start listening'} <= set(labels())
@@ -1009,12 +1013,12 @@ async def test_buttons(room):
         async def reply(content=None, *, embed=None, view=None, ephemeral=False, allowed_mentions=None):
             replies.append(content or (embed.description if embed else text_of(view)))
 
-        async def defer():
+        async def defer(**kwargs):
             pass
 
         response.send_message, response.defer = reply, defer
         replies.clear()
-        interaction = SimpleNamespace(client=room.bot, guild=room.guild, channel=room.channel, user=room.user, response=response)
+        interaction = SimpleNamespace(client=room.bot, guild=room.guild, channel=room.channel, user=room.user, response=response, edit_original_response=reply)
         return interaction, next(b for b in buttons.children if b.name == name)
 
     buttons = playercard.PlayerButtons()
@@ -1043,7 +1047,7 @@ async def test_buttons(room):
         interaction, button = press(name)
         await button.callback(interaction)
         assert not any('went wrong' in reply for reply in replies), name
-        if name not in ('back', 'queue', 'shuffle', 'radio', 'options', 'mood'):
+        if name not in ('back', 'queue', 'shuffle', 'radio', 'options', 'mood', 'playlists'):
             assert room.player.note and '<@1>' in room.player.note[0], name
         if name == 'more':
             assert 'Tuning the radio' in tuning[0][0]  # finding songs takes a few seconds

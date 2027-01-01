@@ -513,12 +513,12 @@ async def test_the_card_says_which_radio_is_on(on):
     on.player.radio.bias = {'Sublime': -1, 'KBong': 1}
     embed, rows = on.music.player_card(on.player)
     assert embed.description.endswith('\n---\n📻 **Radio:** Stick Figure  •  Less Sublime  •  More KBong')
-    assert names(rows) == ['back', 'pause', 'skip', 'stop', 'more', 'less', 'mood', 'radio', 'endradio', 'queue', 'options']
+    assert names(rows) == ['back', 'pause', 'skip', 'stop', 'more', 'less', 'mood', 'radio', 'endradio', 'queue', 'playlists', 'options']
     assert panel(embed, *rows).to_components() and [button.label for button in rows[1]] == ['More like this', 'Less like this', 'Change mood', 'Change radio', 'Stop radio']
     on.player.radio = Radio({'song': 's', 'vibe': 'chill'}, '📻 Pearl Jam - Black (Official Audio)')
     assert on.music.player_card(on.player)[0].description.endswith('📻 **Radio:** songs like Pearl Jam - Black  •  🌊 Chill')
     on.player.radio = None
-    assert names(on.music.player_card(on.player)[1]) == ['back', 'pause', 'skip', 'stop', 'more', 'radio', 'queue', 'options']
+    assert names(on.music.player_card(on.player)[1]) == ['back', 'pause', 'skip', 'stop', 'more', 'radio', 'queue', 'playlists', 'options']
 
 async def pick_mood(on, interaction, vibe):
     menu = playercard.MoodMenu(on.player.radio)
