@@ -5,7 +5,7 @@ import discord
 from discord import ui
 
 from phrases import MY_RADIO
-from pressed import act
+from pressed import Form, Menu, act
 from radio import VIBES, artist_of
 from style import MENU_SECONDS, card, err, escape
 
@@ -45,7 +45,7 @@ async def start(music, interaction, search):
         await music.queue_radio(interaction, search)
 
 
-class Ask(ui.Modal, title="Start a radio"):
+class Ask(Form, title="Start a radio"):
     what = ui.TextInput(label="Artist, song or genre", placeholder="Stick Figure and Slightly Stoopid", max_length=200)
 
     def __init__(self, music):
@@ -65,7 +65,7 @@ class MoodButton(ui.Button):
         await act(interaction, 'mood', lambda music, press: music.set_vibe(press, self.vibe))
 
 
-class RadioMenu(ui.View):
+class RadioMenu(Menu):
     def __init__(self, music, guild_id):
         super().__init__(timeout=MENU_SECONDS)
         self.music = music

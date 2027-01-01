@@ -4,10 +4,35 @@ import logging
 from types import SimpleNamespace
 
 import discord
+from discord import ui
 
 from style import err, icon
 
 log = logging.getLogger(__name__)
+WENT_WRONG = "Something went wrong with that."
+
+
+async def tell(interaction, text):
+    """Say what's wrong to only the one who asked, whether or not they got an answer already."""
+    with contextlib.suppress(discord.HTTPException):
+        if interaction.response.is_done():
+            await interaction.followup.send(err(text), ephemeral=True)
+        else:
+            await interaction.response.send_message(err(text), ephemeral=True)
+
+
+class Menu(ui.View):
+    """A view that says so when a press on it fails."""
+    async def on_error(self, interaction, error, item):
+        log.error(f"A press on {type(self).__name__} failed", exc_info=error)
+        await tell(interaction, WENT_WRONG)
+
+
+class Form(ui.Modal):
+    """The same for a form."""
+    async def on_error(self, interaction, error):
+        log.error(f"{type(self).__name__} failed", exc_info=error)
+        await tell(interaction, WENT_WRONG)
 
 
 class Press:
@@ -57,8 +82,7 @@ async def run(interaction, press, name, action, private=None):
         await action()
     except Exception as e:
         log.error(f"Button {name} failed: {e!r}")
-        if not interaction.response.is_done():
-            await interaction.response.send_message(err("Something went wrong with that."), ephemeral=True)
+        await tell(interaction, WENT_WRONG)
     music = interaction.client.get_cog('Music')
     if not interaction.response.is_done():
         message = getattr(interaction, 'message', None)
@@ -83,16 +107,21 @@ async def act(interaction, name, action):
     await run(interaction, press, name, lambda: action(interaction.client.get_cog('Music'), press))
 
 
+async def outside(interaction):
+    """Whether the bot is in a voice channel that this person isn't in. They are told if so."""
+    vc = interaction.guild.voice_client
+    if not vc or (interaction.user.voice and interaction.user.voice.channel == vc.channel):
+        return False
+    await tell(interaction, f"Join my voice channel first! I'm in **{discord.utils.escape_markdown(vc.channel.name)}**.")
+    return True
+
+
 async def allowed(interaction):
     """Whether someone may use the player card. They are told if not."""
     # During a handover both replicas are connected and get every press
     if not interaction.client.active.is_set():
         return False
-    vc = interaction.guild.voice_client
-    if not vc:
+    if not interaction.guild.voice_client:
         await interaction.response.send_message(err("I'm not in a voice channel. Start with `/play`."), ephemeral=True)
         return False
-    if not interaction.user.voice or interaction.user.voice.channel != vc.channel:
-        await interaction.response.send_message(err("Join my voice channel first!"), ephemeral=True)
-        return False
-    return True
+    return not await outside(interaction)

@@ -3,6 +3,7 @@ from discord import app_commands, ui
 from discord.ext import commands
 
 from guide import GUIDE
+from pressed import Menu
 from style import MENU_SECONDS, card, err, icon, reply
 
 # Topic: (icon, heading, its commands)
@@ -59,7 +60,7 @@ def topic_card(topic):
     return card(picture, heading, *(f"`/{name}` {what}" for name, what in listed))
 
 
-class HelpMenu(ui.View):
+class HelpMenu(Menu):
     def __init__(self, voice):
         super().__init__(timeout=MENU_SECONDS)
         self.topics = [topic for topic in TOPICS if voice or topic != 'voice']

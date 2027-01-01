@@ -8,6 +8,7 @@ import logging
 import discord
 from discord import ui
 
+import pressed
 from cogs.music import TITLE_SHOWN, link, shorten, song_name
 from radio import plain
 from style import MENU_SECONDS, card, err, escape, icon
@@ -24,7 +25,7 @@ def count(songs):
     return f"{len(songs)} song{'' if len(songs) == 1 else 's'}"
 
 
-class Form(ui.Modal):
+class Form(pressed.Form):
     """Asks for a few things, then hands them to `then`."""
     def __init__(self, title, then, *fields):
         super().__init__(title=title)
@@ -55,7 +56,7 @@ class Pick(ui.Select):
         await self.action(interaction, self.values)
 
 
-class Page(ui.View):
+class Page(pressed.Menu):
     """What the menu shows at one moment. `embed` is its text."""
     def __init__(self, library, embed):
         super().__init__(timeout=MENU_SECONDS)

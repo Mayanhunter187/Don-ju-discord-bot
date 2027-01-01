@@ -5,6 +5,7 @@ import types
 import weakref
 from types import SimpleNamespace
 
+import discord
 import pytest
 
 import youtube
@@ -470,12 +471,12 @@ async def test_join_says_when_the_voice_server_cannot_be_reached():
         raise TimeoutError
 
     music_cog = full_cog()
-    channel = SimpleNamespace(name='General', connect=connect)
+    channel = SimpleNamespace(name='General', connect=connect, permissions_for=lambda me: discord.Permissions.all(), user_limit=0)
     music_cog.get_player = lambda interaction: SimpleNamespace()
     interaction = SimpleNamespace(
         channel=None,
         response=SimpleNamespace(defer=nothing), followup=SimpleNamespace(send=send),
-        guild=SimpleNamespace(voice_client=None), user=SimpleNamespace(voice=SimpleNamespace(channel=channel)))
+        guild=SimpleNamespace(voice_client=None, me=None), user=SimpleNamespace(voice=SimpleNamespace(channel=channel)))
     assert await music_cog.join(interaction) is False
     assert "couldn't connect" in sent[-1]
 
@@ -694,9 +695,10 @@ async def test_only_the_active_replica_answers_commands():
     import main
     client = types.SimpleNamespace(active=asyncio.Event())
     tree = types.SimpleNamespace(client=client)
-    assert not await main.CommandTree.interaction_check(tree, None)
+    interaction = types.SimpleNamespace(guild=object())
+    assert not await main.CommandTree.interaction_check(tree, interaction)
     client.active.set()
-    assert await main.CommandTree.interaction_check(tree, None)
+    assert await main.CommandTree.interaction_check(tree, interaction)
 
 
 @pytest.mark.parametrize('title, channel, name, heading', [

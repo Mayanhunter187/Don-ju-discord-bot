@@ -57,6 +57,10 @@ for both bots; `/mytaste` shows and clears it.
 Songs people ask for go before the radio's. Saved playlists are kept per server in the
 song store, which both bots share, so they need the store.
 
+Only people in the bot's voice channel can change the music, with a button or a command. Anyone can use
+the ones that only show something: `/queue`, `/playing`, `/stats`, `/cache`, `/mytaste`. Commands work in servers, not in
+direct messages.
+
 The bot leaves the voice channel after 5 minutes with nothing playing, or with nobody
 there even if something is.
 

@@ -2,7 +2,7 @@
 import discord
 from discord import ui
 
-from pressed import Press, allowed, run
+from pressed import Menu, Press, allowed, run
 from style import MENU_SECONDS, card
 
 OPTIONS_MAX = 25  # Discord's limit
@@ -26,7 +26,7 @@ class Songs(ui.Select):
         await run(interaction, press, 'pick', lambda: self.act(music, press, picked), private=QueueMenu)
 
 
-class QueueMenu(ui.View):
+class QueueMenu(Menu):
     def __init__(self, music, guild_id):
         super().__init__(timeout=MENU_SECONDS)
         items, songs = music.waiting(guild_id)

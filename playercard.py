@@ -3,7 +3,7 @@ from discord import ui
 
 import queuemenu
 import radiomenu
-from pressed import Press, allowed, run
+from pressed import Menu, Press, allowed, run
 from style import LOOK, NO_MENTIONS, card, icon, panel
 
 # (icon, row in PlayerButtons, only while a song plays, what it runs). Some are only on cards from before an update.
@@ -86,7 +86,7 @@ def player_rows(player, *, voice, listening):
 
     Three short ones, or two long ones, are what a phone shows side by side.
     """
-    if player.show_queue and player.current:
+    if player.show_queue and (player.current or player.loading):
         rows = [('pause', 'skip', 'shuffle'), ('nowplaying', 'pick')]
     elif player.current or player.loading:
         # Offered when the music is about to run out; the radio menu always has it
@@ -97,7 +97,7 @@ def player_rows(player, *, voice, listening):
     return [[Control(name, player, listening) for name in row] for row in rows if row]
 
 
-class PlayerButtons(ui.View):
+class PlayerButtons(Menu):
     """Answers for the buttons on every player card, also ones from before a restart."""
 
     def __init__(self):

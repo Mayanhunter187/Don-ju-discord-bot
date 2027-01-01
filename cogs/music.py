@@ -27,6 +27,7 @@ import youtube
 from genres import find_genre, without_genre
 from people import ASKED, FINISHED, LESS, MORE, RADIO_MIN, REPLAYED, SKIPPED, People, unknown_to
 from phrases import MY_RADIO, new_volume, seek_target, skip_count, song_numbers
+from pressed import WENT_WRONG, Menu, outside, tell
 from playercard import PlayerButtons, player_rows
 import radiomenu
 import tastecard
@@ -171,6 +172,21 @@ def fmt_size(size):
 
 def shorten(text, limit):
     return text if len(text) <= limit else text[:limit - 3] + "..."
+
+# What yt-dlp says, and what to tell people
+REASONS = (
+    (r"confirm your age|age.restricted|inappropriate for some", "YouTube only plays that one to people who are signed in and old enough."),
+    (r"members.only|join this channel", "That one is only for the channel's members."),
+    (r"private video", "That video is private."),
+    (r"not a bot|too many requests|\b429\b", "YouTube is turning me away right now. Try again in a while."),
+    (r"in your country|geo.?restrict", "That one can't be played from where I am."),
+    (r"unavailable|not available|removed|terminated", "That video isn't available anymore."),
+    (r"took too long|timed out", "YouTube took too long to answer. Try again in a moment."),
+)
+
+def explain(error):
+    """Why a song didn't work, in plain words. The log has the rest."""
+    return next((reason for pattern, reason in REASONS if re.search(pattern, str(error), re.IGNORECASE)), "Try again, or pick another song.")
 
 def link(title, url):
     return f"[{escape(title)}]({url})" if url else escape(title)
@@ -620,6 +636,9 @@ class YTDLSource(discord.PCMVolumeTransformer):
         return cls(discord.FFmpegPCMAudio(where, **options),
                    data=data, is_cached=is_cached, origin=origin)
 
+class Unwanted(Exception):
+    """Someone skipped or stopped a song before it played."""
+
 class MusicPlayer:
     """Plays a guild's queue, and keeps its player card: one message that always shows what's on."""
 
@@ -634,6 +653,7 @@ class MusicPlayer:
         self.repeat = 'off'  # off | song | queue
         self.current = None
         self.loading = None  # the song being fetched, before it plays
+        self.fetching = None  # the task that does it
         self.playback_start_time = None  # Track when playback started
         self.paused_at = None
         self.start_paused = False  # it was paused before a restart
@@ -696,7 +716,7 @@ class MusicPlayer:
     def put_front(self, songs):
         """Queue songs before the ones waiting."""
         if self.rejoining:
-            self.loading = None  # they'd rather have these than the stream
+            self.stop_loading()  # they'd rather have these than the stream
         waiting = list(self.queue._queue)
         self.queue._queue.clear()
         for song in [*songs, *waiting]:
@@ -741,6 +761,34 @@ class MusicPlayer:
         self.remember = remember
         self.guild.voice_client.stop()
 
+    def stop_loading(self):
+        """Give up on the song that's being fetched, so the next one gets its turn at once."""
+        self.loading = None
+        if self.fetching:
+            self.fetching.cancel()
+
+    def make_way(self):
+        """For a song that should play now: end the one that's on. Returns the one that was still loading, to play after it."""
+        if self.current:
+            self.end_song()
+        elif self.loading and not self.rejoining:
+            song = self.loading
+            self.stop_loading()
+            return [song]
+        return []
+
+    async def unless_stopped(self, work):
+        """Wait for a download or lookup, or raise Unwanted as soon as stop_loading is called."""
+        self.fetching = task = asyncio.ensure_future(work)
+        try:
+            return await task
+        except asyncio.CancelledError:
+            if asyncio.current_task().cancelling():
+                raise  # the player itself is ending
+            raise Unwanted from None
+        finally:
+            self.fetching = None
+
     async def player_loop(self):
         await self.bot.wait_until_ready()
 
@@ -749,13 +797,14 @@ class MusicPlayer:
             # The music cog ends this when it leaves (leave_when_idle)
             song = await self.queue.get()
             self.loading = song
+            self.show_queue = False
 
             # Only a song picked up after a restart, or moved through, starts partway in
             start_at, self.seek_position = self.seek_position, 0
             try:
                 # Local cache, then the shared song store, then YouTube
                 was_live = song.get('is_live')
-                origin = await self.music.fetch_song(song)
+                origin = await self.unless_stopped(self.music.fetch_song(song))
                 if was_live and not song.get('is_live'):
                     start_at = 0  # that was how long people listened, not a place in the recording
                 while not self.guild.voice_client:
@@ -765,12 +814,14 @@ class MusicPlayer:
                 source = YTDLSource.create_from_data(song, is_cached=origin != 'download',
                                                      seek_offset=start_at, origin=origin)
             except Exception as e:
+                if self.loading is not song:
+                    continue  # nobody wants it anymore
                 self.loading = None
                 if isinstance(e, ValueError):
                     message = f"{e}"
                 else:
                     log.warning(f"Error converting data: {e}")
-                    message = err(f"Couldn't play that song: {e}")
+                    message = err(f"Couldn't play **{escape(song_name(song))}**. {explain(e)}")
                 with contextlib.suppress(discord.HTTPException):
                     await self.channel.send(message)
                 await self.failed()
@@ -779,7 +830,6 @@ class MusicPlayer:
                 continue
 
             self.current = source
-            self.show_queue = False
             self.loading = None
             source.volume = self.volume
             self.cut, self.remember = False, True
@@ -830,7 +880,7 @@ class MusicPlayer:
             except Exception as e:
                 log.warning(f"Error starting playback: {e}")
                 with contextlib.suppress(discord.HTTPException):
-                    await self.channel.send(err(f"Couldn't start that song: {e}"))
+                    await self.channel.send(err(f"Couldn't start **{escape(song_name(song))}**. {explain(e)}"))
                 await self.failed()
                 if not (self.guild.voice_client and self.guild.voice_client.is_playing()):
                     self.cut = True  # or repeating it would go on forever
@@ -880,7 +930,9 @@ class MusicPlayer:
             if self.loading is not song:
                 break
             try:
-                data = await song_info(song['webpage_url'])
+                data = await self.unless_stopped(song_info(song['webpage_url']))
+                break
+            except Unwanted:
                 break
             except Exception as e:
                 log.info(f"Could not look a stream up again: {e!r}")
@@ -1019,7 +1071,7 @@ class SearchButton(ui.Button):
         await interaction.response.defer()
         await self.cog.queue_song(interaction, self.video_url)
 
-class SearchView(ui.View):
+class SearchView(Menu):
     def __init__(self, cog, interaction_user, results, message):
         super().__init__(timeout=MENU_SECONDS)
         self.interaction_user = interaction_user
@@ -1041,6 +1093,20 @@ class SearchView(ui.View):
         with contextlib.suppress(discord.NotFound):
             await interaction.response.defer()
             await interaction.delete_original_response()
+
+def cannot_join(channel, me):
+    """Why the bot can't play in a voice channel, or None."""
+    may = channel.permissions_for(me)
+    name = f"**{escape(channel.name)}**"
+    if not (may.view_channel and may.connect):
+        return f"I'm not allowed to join {name}. Someone who manages the server can let me: I need View Channel and Connect there."
+    if not may.speak:
+        return f"I'm not allowed to play sound in {name}. Someone who manages the server can let me: I need Speak there."
+    if channel.user_limit and len(channel.members) >= channel.user_limit and not may.move_members:
+        return f"{name} is full, so I can't get in."
+
+# These only show something, so they work from anywhere. /leave has its own rule.
+OPEN_TO_ALL = {'queue', 'stats', 'cache', 'playing', 'mytaste', 'leave'}
 
 class Music(commands.Cog):
     def __init__(self, bot):
@@ -1068,6 +1134,10 @@ class Music(commands.Cog):
         metrics.LISTENERS.set_function(self.stats.listeners)
         metrics.CACHE_BYTES.set_function(lambda: cache_stats()[0])
         metrics.CACHE_SONGS.set_function(lambda: cache_stats()[1])
+
+    async def interaction_check(self, interaction):
+        """What's typed follows the same rule as the buttons: only who is listening changes the music."""
+        return interaction.command.name in OPEN_TO_ALL or not await outside(interaction)
 
     async def cog_load(self):
         if self.store.kube:
@@ -1496,6 +1566,8 @@ class Music(commands.Cog):
                       voice and not listening and f"{icon('mic_off')} Voice control is off")
         source = player.current
         if not source:
+            if player.loading and player.show_queue:
+                return self.queue_card(player, [status, note]), rows
             if player.loading:
                 song = player.loading
                 return card('loading', link(song_heading(song), song.get('webpage_url')), artist_line(song), note, status,
@@ -1558,7 +1630,8 @@ class Music(commands.Cog):
             try:
                 data = await song_info(query)
             except Exception as e:
-                await interaction.edit_original_response(content=err(f"Couldn't find that song: {e}"))
+                await interaction.edit_original_response(content=err(f"Couldn't get that song. {explain(e)}"))
+                log.warning(f"Could not look up a song: {e}")
                 return
 
             # The lookup names the song's file, which may be cached after all
@@ -1614,7 +1687,8 @@ class Music(commands.Cog):
         except ValueError as e:
             await interaction.edit_original_response(content=f"{e}")
         except Exception as e:
-            await interaction.edit_original_response(content=err(f"Something went wrong: {e}"))
+            log.error("Could not queue a song", exc_info=e)
+            await interaction.edit_original_response(content=err(WENT_WRONG))
 
     async def queue_playlist(self, interaction: discord.Interaction, search: str):
         """Add a playlist's songs to the guild's queue, from a link or the best match for a name."""
@@ -2138,8 +2212,8 @@ class Music(commands.Cog):
             await scan_msg.edit(embed=search_card(search, results), view=view)
 
         except Exception as e:
-            error_embed = card('error', "Search failed", "Something went wrong. Try again in a moment.",
-                               meta(shorten(str(e), 200)))
+            log.warning(f"Search failed: {e}")
+            error_embed = card('error', "Search failed", explain(e))
             await scan_msg.edit(embed=error_embed)
 
     async def play_first(self, interaction, search, front=False):
@@ -2162,7 +2236,9 @@ class Music(commands.Cog):
             return
         await self.queue_song(interaction, songs[0]['webpage_url'], **({'front': True} if front else {}))
     async def join(self, interaction):
-        """Acknowledge a command and join the user's voice channel. False if they left it."""
+        """Acknowledge a command and join the user's voice channel. False if that can't be, and then they know why."""
+        if await outside(interaction):
+            return False
         # Always reply privately; the public messages come later
         try:
             await interaction.response.defer(ephemeral=True)
@@ -2180,6 +2256,9 @@ class Music(commands.Cog):
             if not interaction.user.voice:
                 await interaction.followup.send(err("You need to be in a voice channel to play music!"))
                 return False
+            if problem := cannot_join(interaction.user.voice.channel, interaction.guild.me):
+                await interaction.followup.send(err(problem), ephemeral=True)
+                return False
             connecting_embed = card('loading', f"Joining {interaction.user.voice.channel.name}")
             await interaction.followup.send(embed=connecting_embed, ephemeral=True)
             try:
@@ -2189,6 +2268,10 @@ class Music(commands.Cog):
                 log.error("Could not reach Discord's voice server (its address is in the 'Voice handshake' line above)")
                 await interaction.followup.send(err("I couldn't connect to Discord's voice server. Try again in a moment."),
                                                 ephemeral=True)
+                return False
+            except (discord.ClientException, discord.HTTPException) as e:
+                log.error(f"Could not join a voice channel: {e!r}")
+                await tell(interaction, "I couldn't join your voice channel. Try again in a moment.")
                 return False
             self.bot.dispatch('voice_joined', interaction.guild, interaction.channel, False)
 
@@ -2282,7 +2365,7 @@ class Music(commands.Cog):
             self.learn_dislike(interaction, player, current.data, SKIPPED)
         if ends:
             if not current:
-                player.loading = None
+                player.stop_loading()
             player.end_song()
         self.changed(player)
 
@@ -2384,7 +2467,8 @@ class Music(commands.Cog):
         if songs:
             player.dropped = songs
             player.end_radio()
-        player.radio = player.loading = None
+        player.radio = None
+        player.stop_loading()
         self.drop(player, songs)
         player.end_song()
         self.changed(player)
@@ -2450,9 +2534,11 @@ class Music(commands.Cog):
         song = player.history.pop()
         self.taste(interaction.guild.id).like(song)
         self.people.feel(interaction.user.id, song, REPLAYED)
-        player.put_front([song] + ([player.current.data] if player.current else []))
         if player.current:
+            player.put_front([song, player.current.data])
             player.end_song(remember=False)
+        else:
+            player.put_front([song, *player.make_way()])
         self.changed(player)
         await reply(interaction, card(
             'back', "Going back", *song_links([song]), meta(by(interaction, "Asked")), thumbnail=song.get('thumbnail')))
@@ -2503,9 +2589,7 @@ class Music(commands.Cog):
             return await interaction.response.send_message(err("That isn't in the queue. Use `/queue` to see what is."), ephemeral=True)
         title = [f"**{decorate(item_title(songs))}**"] if item.startswith('group:') else song_links(songs)
         self.drop(player, songs)
-        player.put_front(songs)
-        if player.current:
-            player.end_song()
+        player.put_front([*songs, *player.make_way()])
         self.changed(player)
         await reply(interaction, card(
             'skip', "Jumped ahead", *title, meta(by(interaction, "Asked"), left(player))))
@@ -2609,8 +2693,12 @@ class Music(commands.Cog):
                 fmt += f"-# From {decorate(current.data.get('group_name') or 'a playlist')}\n"
             fmt += ''.join(f"{line}\n" for line in lines or () if line)
 
+        elif player.loading:
+            fmt += f"{icon('loading')} **{link(song_name(player.loading, TITLE_SHOWN), player.loading.get('webpage_url'))}** • getting it ready\n"
+            fmt += ''.join(f"{line}\n" for line in lines or () if line)
+
         if upcoming:
-            fmt += '---\n' if current else ''
+            fmt += '---\n' if fmt else ''
             fmt += f"**Up next**{AFTER_STREAM if current and current.data.get('is_live') else ''}\n"
         total_duration += sum(song.get('duration') or 0 for song in upcoming)
         # The numbers count songs, as on the player card, so a playlist or radio has several
@@ -2638,7 +2726,7 @@ class Music(commands.Cog):
             fmt += line
             shown += len(item)
 
-        total_tracks = len(upcoming) + (1 if current else 0)
+        total_tracks = len(upcoming) + (1 if current or player.loading else 0)
         streams = any(song.get('is_live') for song in [*([current.data] if current else []), *upcoming])
         time_str = None
         if total_duration > 0:
@@ -2658,7 +2746,7 @@ class Music(commands.Cog):
         player = self.players.get(interaction.guild.id)
         current = player.current if player else None
         upcoming = list(player.queue._queue) if player else []
-        if not current and not upcoming:
+        if not current and not upcoming and not (player and player.loading):
             empty_embed = card('queue', "The queue is empty", "Add something with `/play` or `/radio`.")
             return await reply(interaction, empty_embed)
 

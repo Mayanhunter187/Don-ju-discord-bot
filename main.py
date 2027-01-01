@@ -17,6 +17,7 @@ from prometheus_client import start_http_server
 import metrics
 from kube import KubeClient
 from leader import LeaderElector
+from pressed import WENT_WRONG, tell
 from state import StateStore
 import style
 import youtube
@@ -40,13 +41,20 @@ class CommandTree(app_commands.CommandTree):
     async def interaction_check(self, interaction):
         # During a handover both replicas are connected and get every command;
         # only the active one answers
-        return self.client.active.is_set()
+        if not self.client.active.is_set():
+            return False
+        # Discord hides them in direct messages; a copy it hasn't updated yet may still send one
+        if not interaction.guild:
+            if interaction.type is discord.InteractionType.application_command:
+                await tell(interaction, "I only work in a server. Use this in one of its channels.")
+            return False
+        return True
 
 class MusicBot(commands.Bot):
     def __init__(self, state_store):
         # Slash commands only, so no message content intent and no text prefix
         super().__init__(command_prefix=commands.when_mentioned, intents=discord.Intents.default(),
-                         tree_cls=CommandTree)
+                         tree_cls=CommandTree, allowed_contexts=app_commands.AppCommandContext(guild=True))
         self.state_store = state_store
         self.sync_task = None
         self.icons_task = None
@@ -128,9 +136,12 @@ bot = MusicBot(StateStore(kube, STATE_CONFIGMAP))
 
 @bot.tree.error
 async def on_app_command_error(interaction, error):
+    if isinstance(error, app_commands.CheckFailure):
+        return  # the check told them why
     name = interaction.command.qualified_name if interaction.command else 'unknown'
     metrics.COMMAND_ERRORS.labels(name).inc()
     log.error(f"/{name} failed", exc_info=error)
+    await tell(interaction, WENT_WRONG)
 
 @bot.tree.command(name="sync", description="Clear and resync commands (Admin only)")
 @app_commands.default_permissions(administrator=True)
