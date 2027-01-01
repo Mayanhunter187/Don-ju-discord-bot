@@ -9,6 +9,7 @@ import pytest
 
 import youtube
 from cogs import music
+from people import People
 from tests.fakes import text_of
 
 
@@ -36,6 +37,7 @@ def cog(queued=(), playing=None):
                         playback_start_time=None, paused_at=None, volume=.5, repeat='off', card=None, guild=types.SimpleNamespace(id=1))
     player.end_song = lambda **kwargs: player.stops.append(1)
     music_cog.players, music_cog.tastes = {1: player}, {}
+    music_cog.people = People(None)
     return music_cog
 
 
@@ -69,7 +71,7 @@ def test_trim_song_keeps_only_resume_fields():
 def test_music_cog_commands():
     names = {command.name for command in music.Music.__cog_app_commands__}
     assert names == {'play', 'playlist', 'radio', 'remove', 'skip', 'stop', 'queue', 'cache', 'stats', 'playing', 'pause', 'resume', 'back',
-                     'replay', 'seek', 'jump', 'shuffle', 'repeat', 'volume', 'clear', 'undo', 'more', 'less', 'leave'}
+                     'replay', 'seek', 'jump', 'shuffle', 'repeat', 'volume', 'clear', 'undo', 'more', 'less', 'leave', 'mytaste'}
 
 
 def test_search_results_keep_youtube_order_with_cached_first():
@@ -79,7 +81,7 @@ def test_search_results_keep_youtube_order_with_cached_first():
 
 
 def test_fmt_duration():
-    assert [music.fmt_duration(s) for s in (None, 0, 61, 599.6)] == ['?', '0:00', '1:01', '9:59']
+    assert [music.fmt_duration(s) for s in (None, 0, 61, 599.6, 3599, 4325)] == ['?', '0:00', '1:01', '9:59', '59:59', '1:12:05']
 
 
 def test_shorten():
@@ -87,11 +89,11 @@ def test_shorten():
     assert music.shorten('abcdefg', 6) == 'abc...'
 
 
-def test_check_length_refuses_songs_over_ten_minutes():
-    music.check_length({'duration': 600})
+def test_check_length_refuses_what_is_over_an_hour_and_a_half():
+    music.check_length({'duration': 5400, 'live_status': 'was_live'})
     music.check_length({})
-    with pytest.raises(ValueError, match='10:01'):
-        music.check_length({'duration': 601})
+    with pytest.raises(ValueError, match='1:30:01'):
+        music.check_length({'duration': 5401})
 
 
 def test_cached_audio_and_read_info(songs):
@@ -198,7 +200,7 @@ async def test_a_playlist_song_is_looked_up_once_and_keeps_its_requester(songs, 
 
 async def test_a_too_long_song_is_not_downloaded(songs, monkeypatch):
     async def song_info(url):
-        return {'id': 'a', 'ext': 'webm', 'duration': 601}
+        return {'id': 'a', 'ext': 'webm', 'duration': 5401}
 
     async def download(info):
         raise AssertionError('downloaded')
@@ -211,8 +213,8 @@ async def test_a_too_long_song_is_not_downloaded(songs, monkeypatch):
 
 class FakeInteraction:
     def __init__(self):
-        self.guild = types.SimpleNamespace(id=1)
-        self.user = types.SimpleNamespace(name='me', display_name='me', mention='@me')
+        self.guild = types.SimpleNamespace(id=1, voice_client=None)
+        self.user = types.SimpleNamespace(id=1, name='me', display_name='me', mention='@me')
         self.channel = types.SimpleNamespace(send=self.send)
         self.sent = []
         self.status = None
@@ -231,7 +233,7 @@ class FakeInteraction:
 async def test_queue_playlist_adds_songs_in_order_and_prefetches_only_the_next(monkeypatch):
     async def playlist_info(url):
         return {'title': 'Mix', 'webpage_url': url, 'playlist_count': 100,
-                'entries': [entry('a'), entry('b'), entry('long', 900), entry('c')]}
+                'entries': [entry('a'), entry('b'), entry('long', 5401), entry('c')]}
 
     monkeypatch.setattr(music, 'playlist_info', playlist_info)
     music_cog = full_cog(playing=object())
@@ -249,7 +251,7 @@ async def test_queue_playlist_adds_songs_in_order_and_prefetches_only_the_next(m
     assert {song['requested_by'] for song in queued} == {'me'}
     assert prefetched == ['a']
     assert '3 of 100 songs added' in interaction.sent[0].description
-    assert 'Skipped 1 unavailable or over 10 minutes' in interaction.sent[0].description
+    assert 'Skipped 1 unavailable or over 1.5 hours' in interaction.sent[0].description
     assert interaction.status is None
 
 
@@ -714,3 +716,29 @@ def test_titles_on_cards(title, channel, name, heading):
 
 def test_a_title_cannot_format_the_card():
     assert music.link('a [b](c) *d*', 'u') == r'[a \[b\](c) \*d\*](u)' and music.decorate('x_y') == r'x\_y'
+
+
+def test_live_streams_play_from_youtube_and_twitch_once_they_are_on():
+    for song in ({'is_live': True}, {'is_live': True, 'extractor_key': 'Youtube'}, {'is_live': True, 'extractor_key': 'TwitchStream'}):
+        music.check_length(song)
+    with pytest.raises(ValueError, match='only play live streams from'):
+        music.check_length({'is_live': True, 'extractor_key': 'Generic'})
+    with pytest.raises(ValueError, match="hasn't started"):
+        music.check_length({'live_status': 'is_upcoming'})
+
+def test_a_stream_uses_only_its_sound_or_else_the_smallest_picture():
+    def kind(name, height, sound, url='https://x/'):
+        return {'url': url + name, 'height': height, 'vcodec': 'avc1' if height else 'none', 'acodec': sound}
+
+    big, small, mute, sound = kind('big', 1080, 'mp4a'), kind('small', 144, 'mp4a'), kind('mute', 144, 'none'), kind('sound', None, None)
+    assert music.live_sound(big | {'formats': [mute, small, big, sound]}) == 'https://x/sound'
+    assert music.live_sound(big | {'formats': [mute, small, big]}) == 'https://x/small'
+    with pytest.raises(ValueError, match='sound of that stream'):
+        music.live_sound(kind('file', None, None, 'file:///etc/'))
+
+def test_whole_sets_play_from_a_playlist_but_not_on_a_radio():
+    entries = [entry('song'), entry('set', 3600), entry('longer', 5401)]
+    assert [song['id'] for song in music.playlist_songs(entries)[0]] == ['song']
+    songs, skipped = music.playlist_songs(entries, music.PLAYLIST_MAX_SONGS, music.MAX_SONG_SECONDS)
+    assert [song['id'] for song in songs] == ['song', 'set'] and skipped == 1
+    assert not music.playable(entry('set', 3600)) and music.playable(entry('song'))

@@ -3,6 +3,7 @@ import difflib
 import re
 
 from genres import find_genre
+from radio import VIBE_WORDS
 
 # How the speech model writes "Don'Ju" ("Don'Ju's", "Don't'Ju", "Don'Juice").
 # "Don't you" is left out: people say that all the time.
@@ -23,11 +24,16 @@ COUNTS = {word: n for n, words in enumerate((
 
 TENS = {'thirty': 30, 'forty': 40, 'fifty': 50, 'sixty': 60, 'seventy': 70, 'eighty': 80, 'ninety': 90, 'hundred': 100}
 AMOUNT = r"(?:\d+|a|an|" + '|'.join([*COUNTS, *TENS]) + ")"
-TIME = r"(?:\d+:\d\d|" + AMOUNT + r"\W+(?:minutes?|mins?|seconds?|secs?)(?:\W+(?:and\W+)?" + AMOUNT + r"\W+(?:seconds?|secs?))?)"
+SPAN = AMOUNT + r"\W+(?:hours?|hrs?|minutes?|mins?|seconds?|secs?)"
+TIME = r"(?:\d+(?::\d\d){1,2}|" + SPAN + r"(?:\W+(?:and\W+)?" + SPAN + r")*)"
 ONE_NUMBER = r"(?:(?:songs?|tracks?|numbers?)\W+)*(?:\d+|" + '|'.join(COUNTS) + r")\b"
 MORE_NUMBERS = r"(?:(?:\W+(?:to|through|thru|until|till|and)\W+|\s*[-–,&]\s*(?:and\W+)?)" + ONE_NUMBER + ")"
 # What may follow "shuffle", "clear" and "undo"
 QUEUE_WORDS = r"(?:\W+(?:the|this|that|it|them|my|whole|entire|queue|cue|list|songs?|playlist|radio|music|everything|all|please))*"
+
+# What the radio command takes for the radio of whoever asks
+MY_RADIO = "my radio"
+MINE = r"(my\W+(?:own\W+)?(?:radio|music|mix|songs|favou?rites|favou?rite\W+(?:songs|music)))(?:\W+(?:station|please|now))*"
 
 # First match wins; a group is the command's argument
 RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
@@ -35,6 +41,11 @@ RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
     # "play stick figure and slightly stoopid but make it like a radio"
     ('radio', r"(?:play|start|put on|make|create)\W+(?:(?:me|us)\W+)?(.+?)\W+(?:(?:but|and)\W+)?(?:(?:make|do|play|turn)\W+(?:it|that)\W+)?"
               r"(?:like|into|as)\W+(?:(?:a|the)\W+)?radio(?:\W+(?:station|please))*"),
+    ('myradio', r"(?:(?:play|start|put on|turn on|make)\W+)?(?:(?:me|us)\W+)?" + MINE + r"|"
+                r"(?:change|switch)\W+(?:(?:(?:the|this)\W+)?(?:radio|station|music|it)\W+)?to\W+" + MINE + r"|"
+                r"(?:play|put on)\W+(?:(?:me|some|something|songs?|music|stuff|the|what|anything)\W+)+(?:that\W+)?i(?:'d)?\W+(?:like|love|enjoy)(?:\W+please)?"),
+    ('taste', r"what(?:'s|\W+is)\W+my\W+(?:music\W+)?taste(?:\W+in\W+music)?|what(?:\W+(?:kind of\W+)?(?:music|songs|artists))?\W+do\W+i\W+like|"
+              r"(?:(?:show|open)\W+(?:me\W+)?)?my\W+(?:music\W+)?taste(?:\W+in\W+music)?"),
     ('stats', r"(?:(?:show|open)\W+(?:me\W+)?(?:the\W+)?)?(?:stats|statistics)"),
     ('unlisten', r"(?:(?:stop|quit)\W+listening|don't\W+listen)(?:\W+to\W+(me)\b)?.*"),
     # There's no leaving by voice; this only says so
@@ -53,6 +64,10 @@ RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
                + AMOUNT + r"|up|down|max|full|half)(?:\W*(?:percent|a bit|a little|please))*\W*"),
     ('volume', r"(?:turn|crank)\W+(?:(?:it|that|this|the music|the volume|the song)\W+)?(up|down)(?:\W+(?:the music|the volume|the song|a bit|a little|please))*"),
     ('volume', r"(?:make it\W+)?(?:(?:a bit|a little)\W+)?(louder|quieter|softer|mute|unmute)" + FILLER),
+    # "make it more chill", "upbeat vibes", "change the vibe to throwbacks"
+    ('more', r"(?:make|keep|play)\W+(?:(?:it|this|the (?:radio|music|vibe)|something)\W+)(?:(?:a bit|a little|more)\W+)*(" + VIBE_WORDS + r")(?:\W+(?:vibes?|again|please))*|"
+             r"(?:(?:change|switch|set|turn)\W+(?:the\W+)?vibes?\W+(?:back\W+)?to|(?:go\W+)?back\W+to)\W+(?:the\W+)?(" + VIBE_WORDS + r")(?:\W+(?:vibes?|please))*|"
+             r"(?:some\W+|more\W+)*(" + VIBE_WORDS + r")\W+vibes?(?:\W+please)?"),
     ('pause', r"(?:pause|hold on|hang on)" + FILLER),
     ('resume', r"(?:resume|unpause|un-pause|continue|keep playing|play)(?:\W+(?:the music|the song|it|playing|please|now))*"),
     ('back', r"(?:go\W+)?(?:back|previous)(?:\W+a)?" + FILLER + r"|"
@@ -60,7 +75,7 @@ RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
     ('shuffle', r"(?:shuffle|mix it up|mix up)" + QUEUE_WORDS),
     ('clear', r"(?:clear|empty)" + QUEUE_WORDS),
     ('undo', r"undo" + QUEUE_WORDS + r"|(?:bring|put)\W+(?:it|that|them|the songs?|the queue|the playlist|the radio)\W+back(?:\W+please)?"),
-    ('skip', r"(?:stop|end|kill|cancel|turn off|shut off)\W+(?:(?:the|this|that)\W+)?(playlist|radio)(?:\W+please)?|"
+    ('skip', r"(?:stop|end|kill|cancel|turn off|shut off)\W+(?:(?:the|this|that|my)\W+)?(playlist|radio)(?:\W+please)?|"
              r"turn\W+(?:the\W+)?(radio)\W+off(?:\W+please)?|(radio)\W+off"),
     ('playing', r"(?:what|which) (?:radio|station)\b.*|what's (?:this|the) radio.*"),
     # Only when they say it's about the radio: "switch to the next song" isn't
@@ -124,7 +139,7 @@ RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
 COMMON = ("skip", "skip all", "skip this song", "skip the playlist", "skip the radio", "skip everything", "pause", "resume",
           "go back", "previous song", "play it again", "shuffle", "shuffle the queue", "repeat this song", "repeat the queue",
           "stop repeating", "louder", "quieter", "volume up", "volume down", "undo", "bring it back", "show the queue",
-          "what's playing", "remove the playlist", "remove the radio", "more like this", "stop listening", "help")
+          "what's playing", "remove the playlist", "remove the radio", "more like this", "play my radio", "stop listening", "help")
 CLOSE_ENOUGH = 0.85
 
 NUMBERS = {word: n for n, words in enumerate((
@@ -226,10 +241,10 @@ def new_volume(said, now):
 def seek_target(said, position):
     """Where in the song "1:30", "+30" or "back twenty seconds" means, in seconds. None if it's no time."""
     said = said.strip().lower()
-    if clock := re.search(r"(\d+):(\d\d)", said):
-        seconds = int(clock[1]) * 60 + int(clock[2])
-    elif parts := re.findall(r"(\w+)\W+(min|sec)", said):
-        seconds = sum(amount(number) * (60 if unit == 'min' else 1) for number, unit in parts)
+    if clock := re.search(r"(?:(\d+):)?(\d+):(\d\d)", said):
+        seconds = int(clock[1] or 0) * 3600 + int(clock[2]) * 60 + int(clock[3])
+    elif parts := re.findall(r"(\w+)\W+(hour|hr|min|sec)", said):
+        seconds = sum(amount(number) * {'hour': 3600, 'hr': 3600, 'min': 60, 'sec': 1}[unit] for number, unit in parts)
     elif plain := re.fullmatch(r"[+-]?\s*(\d+)\s*s?", said):
         seconds = int(plain[1])
     else:
