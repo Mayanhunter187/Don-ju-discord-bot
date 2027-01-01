@@ -21,5 +21,7 @@ CACHE_SONGS = Gauge('donju_cache_songs', 'Songs in the cache on this replica')
 CACHE_EVICTIONS = Counter('donju_cache_evictions_total', 'Songs evicted from the cache')
 SONG_STORE = Counter('donju_song_store_total', 'Requests to the shared song store', ['op', 'result'])
 
+AI_CALLS = Counter('donju_ai_calls_total', 'Requests to the AI server', ['result'])  # understood | nothing | error
+
 STATE_SAVE_ERRORS = Counter('donju_state_save_errors_total', 'Failed writes of the saved queue')
 LEASE_ERRORS = Counter('donju_lease_errors_total', 'Failed requests to the leader lease')

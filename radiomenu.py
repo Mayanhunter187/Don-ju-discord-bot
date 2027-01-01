@@ -7,7 +7,7 @@ from discord import ui
 from phrases import MY_RADIO
 from pressed import Form, Menu, act
 from radio import VIBES, artist_of
-from style import MENU_SECONDS, card, err, escape, tidy
+from style import MENU_SECONDS, card, err, escape, meta, tidy
 
 log = logging.getLogger(__name__)
 
@@ -134,7 +134,8 @@ def menu_card(music, guild_id):
     radio = player.radio
     name = escape(tidy(radio.name.removeprefix('📻 ')))
     return card('radio', "Edit radio", f"Playing now: **{'songs like ' if 'song' in radio.recipe else ''}{name}**",
-                "Pick a mood for it, or switch to something else. It changes for everyone listening.")
+                "Pick a mood for it, or switch to something else. It changes for everyone listening.",
+                meta(*(f"{'More' if way > 0 else 'Less'} {escape(artist)}" for artist, way in radio.bias.items())))
 
 
 async def show(music, interaction):

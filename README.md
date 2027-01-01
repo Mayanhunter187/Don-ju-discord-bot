@@ -29,6 +29,7 @@ downloaded once and cached on disk, and the queue survives restarts.
 | `/jump <item>` | Play something from the queue now, and keep the rest |
 | `/shuffle`, `/clear` | Mix up the queue, or empty it but let the song finish |
 | `/remove <item>` | Remove songs from the queue, by number (`3`, `5-10`) or picked from the list, or a whole playlist or radio; if one of its songs is playing, that is skipped too. |
+| `/ask <what>` | The same as saying it to the bot, in your own words if there's an AI server (needs `VOICE_TRIAL=1`) |
 | `/cache` | Show cache size and the largest cached songs |
 | `/sync` | Clear guild-specific commands (admin only) |
 | `/help` | The basics, and every command by topic |
@@ -63,6 +64,21 @@ direct messages.
 
 The bot leaves the voice channel after 5 minutes with nothing playing, or with nobody
 there even if something is.
+
+### An AI server (optional)
+
+The bot works without one. With one, people can ask in their own words, by voice or with `/ask`: "something for a rainy
+evening", "less Sublime and more Rebelution". Any server with OpenAI's chat API will do:
+
+| Variable | What |
+| --- | --- |
+| `AI_URL` | Its address up to `/v1`, like `http://localhost:11434/v1` |
+| `AI_MODEL` | The model's name there |
+| `AI_KEY` | Its key, if it needs one |
+
+In Kubernetes these come from a Secret named `ai-server`. The server is only asked when no phrase of the bot's own fits. It
+gets that one sentence, never audio or who said it, and answers with phrases the bot knows. A guess can skip or remove
+up to 5 songs or turn off the radio, but not use stop, clear the queue or send the bot away (`ai.py`). If it's down, those requests get "I don't know that one" and the rest works.
 
 ### Voice control
 

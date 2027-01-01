@@ -56,7 +56,7 @@ def start_card(voice):
 def topic_card(topic):
     picture, heading, listed = TOPICS[topic]
     if topic == 'voice':
-        return card(picture, heading, "It's on whenever I'm in a voice channel. `/listen` turns it off or on.", GUIDE)
+        return card(picture, heading, "It's on whenever I'm in a voice channel. `/listen` turns it off or on. `/ask` does the same for what you type.", GUIDE)
     return card(picture, heading, *(f"`/{name}` {what}" for name, what in listed))
 
 

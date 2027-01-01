@@ -16,11 +16,13 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+import ai
 import metrics
 from cogs.music import find_songs, queue_choices, shorten
 from guide import BASICS
 from hearing import Listener
-from phrases import MY_RADIO, after_name, parse_command, pick_item, song_numbers
+from phrases import MY_RADIO, after_name, parse_command, pick_item, song_numbers, two_wishes
+from pressed import outside
 from speech import Speech
 from style import LOOK, NO_MENTIONS, card, err, icon, panel, reply
 
@@ -39,6 +41,7 @@ STATUS_AFTER = 1  # seconds; what's quicker doesn't need a "Looking that up..."
 # Cards for these go away after a minute: the player card shows how things are now
 BRIEF = {'pause', 'resume', 'seek', 'volume', 'repeat', 'shuffle', 'playing', 'unlisten'}
 BRIEF_SECONDS = 60
+BRINGS_MUSIC = {'play', 'playnext', 'random', 'radio', 'myradio', 'playlist', 'more'}
 
 
 class VoiceInteraction:
@@ -75,11 +78,19 @@ class VoiceInteraction:
         if old:
             await self.remove(old)
 
-    async def post(self, embed, seconds=None):
+    def who(self):
         said = discord.utils.escape_markdown(shorten(self.said, 200))
-        who = (f"-# {icon('mic')} **{discord.utils.escape_markdown(self.user.display_name)}** used a voice command: "
-               f"\"Don'Ju{', ' + said if said else ''}\"")
-        shown = discord.Embed(description='\n'.join(filter(None, [who, embed.description])), color=embed.color)
+        return (f"-# {icon('mic')} **{discord.utils.escape_markdown(self.user.display_name)}** used a voice command: "
+                f"\"Don'Ju{', ' + said if said else ''}\"")
+
+    def another(self, said):
+        """For the next command, when someone asked for more than one thing at once."""
+        also = type(self)(self.client, self.guild, self.channel, self.user, said)
+        also.who = lambda: f"-# Also for **{discord.utils.escape_markdown(self.user.display_name)}**: {discord.utils.escape_markdown(shorten(said, 200))}"
+        return also
+
+    async def post(self, embed, seconds=None):
+        shown = discord.Embed(description='\n'.join(filter(None, [self.who(), embed.description])), color=embed.color)
         for field in embed.fields:
             shown.add_field(name=field.name, value=field.value)
         if embed.thumbnail.url:
@@ -117,6 +128,15 @@ class VoiceInteraction:
     async def delete_original_response(self):
         if not self.done:
             await self.send()
+
+
+class TypedInteraction(VoiceInteraction):
+    """The same for /ask."""
+    by_voice = 'typed'  # gets the same card, but nobody said it out loud
+
+    def who(self):
+        return (f"-# {icon('music')} **{discord.utils.escape_markdown(self.user.display_name)}** asked: "
+                f"\"{discord.utils.escape_markdown(shorten(self.said, 200))}\"")
 
 
 class Voice(commands.Cog):
@@ -287,7 +307,33 @@ class Voice(commands.Cog):
     async def respond(self, command, interaction):
         # Everyone sees what was said to the bot, whatever comes of it
         interaction.status()
-        await self.run(command, interaction)
+        for each, its_interaction in await self.work_out(command, interaction):
+            await self.run(each, its_interaction)
+
+    async def work_out(self, command, interaction):
+        """[(command, interaction)] to run. Asks the AI server, if there is one, when the phrases don't cover it."""
+        name, argument = command
+        if ai.enabled() and ((name == 'unknown' and argument) or two_wishes(command)):
+            interaction.status(f"{icon('searching')} **Working out what you mean...**")
+            if found := await ai.commands_for(interaction.said):
+                return [(each, interaction.another(phrase) if i else interaction) for i, (phrase, each) in enumerate(found)]
+        return [(command, interaction)]
+
+    @app_commands.command(name="ask", description="Ask for something in your own words")
+    @app_commands.describe(what="For example: add more Sublime to this radio")
+    async def ask(self, interaction: discord.Interaction, what: app_commands.Range[str, 1, 200]):
+        """What voice control does, but typed."""
+        if await outside(interaction):
+            return
+        await interaction.response.defer(ephemeral=True)
+        said = after_name(what) or what.strip()
+        typed = TypedInteraction(self.bot, interaction.guild, interaction.channel, interaction.user, said)
+        try:
+            await self.respond(parse_command(f"Don'Ju, {said}"), typed)
+        finally:
+            # Everyone sees the card; this was only for Discord
+            with contextlib.suppress(discord.HTTPException):
+                await interaction.delete_original_response()
 
     def begin(self, guild, room, user):
         key = (guild.id, user.id)
@@ -397,6 +443,9 @@ class Voice(commands.Cog):
                  'shuffle': music.shuffle, 'clear': music.clear, 'undo': music.undo}
         with_argument = {'skip': music.skip, 'seek': music.seek, 'repeat': music.repeat}
         try:
+            # By voice it's always in a channel, with /ask it may still have to come
+            if name in BRINGS_MUSIC and not interaction.guild.voice_client and not await music.join(interaction):
+                return
             if name in plain:
                 await plain[name].callback(music, interaction)
             elif name in with_argument:

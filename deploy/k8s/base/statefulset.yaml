@@ -80,6 +80,12 @@ spec:
             # Voice control. Its speech model needs about 500 MB of the memory limit.
             - name: VOICE_TRIAL
               value: "1"
+          # An AI server for requests in people's own words: AI_URL, AI_MODEL and AI_KEY (see ai.py).
+          # Without this Secret the bot only knows its own phrases.
+          envFrom:
+            - secretRef:
+                name: ai-server
+                optional: true
           # The bot touches this file every 5s while its event loop is healthy
           readinessProbe:
             exec:

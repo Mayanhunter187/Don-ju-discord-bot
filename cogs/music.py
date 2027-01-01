@@ -390,11 +390,11 @@ async def announce(interaction, embed):
         await interaction.channel.send(view=panel(embed), allowed_mentions=NO_MENTIONS)
 
 def radio_line(radio):
-    """Which radio is on, and what people asked more and less of."""
+    """Which radio is on, and its mood."""
     vibe = VIBES.get(radio.recipe.get('vibe'))
     name = tidy(radio.name.removeprefix('📻 '))
-    return f"{icon('radio')} **Radio:** {'songs like ' if 'song' in radio.recipe else ''}{escape(name)}" + ''.join(
-        f"  •  {part}" for part in (vibe and f"{vibe[2]} {vibe[0]}", *(f"{'More' if way > 0 else 'Less'} {escape(shorten(who, 40))}" for who, way in radio.bias.items())) if part)
+    return (f"{icon('radio')} **Radio:** {'songs like ' if 'song' in radio.recipe else ''}{escape(name)}"
+            + (f"  •  {vibe[2]} {vibe[0]}" if vibe else ''))
 
 def queue_items(songs):
     """The queue as people see it: a list of lists of songs.
@@ -495,7 +495,7 @@ def queued_by(song):
     if not song.get('requested_by'):
         return None
     name = discord.utils.escape_markdown(song['requested_by'])
-    return f"{icon('mic')} Queued by **{name}** with their voice" if song.get('by_voice') else f"Queued by **{name}**"
+    return f"{icon('mic')} Queued by **{name}** with their voice" if song.get('by_voice') is True else f"Queued by **{name}**"
 
 def song_stats(song, plays):
     """Views, likes and so on as one small line. What YouTube doesn't say is left out."""

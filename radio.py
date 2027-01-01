@@ -45,13 +45,30 @@ def plain(text):
     """Letters and digits only, so "bass nectar" is "Bassnectar"."""
     return re.sub(r'[\W_]+', '', text or '').lower()
 
-def artist_of(song):
+# What follows the dash in "Bombastic - Remastered", where the front is the song
+VERSION = re.compile(r"(?:\d{4}\W+)?(?:\w+\W+)?(?:remaster(?:ed)?|version|edit|live|acoustic|remix|mix|instrumental|lyrics?|official|full|album)\b", re.IGNORECASE)
+
+def channel_of(song):
     return (song.get('channel') or song.get('uploader') or '').removesuffix(' - Topic').removesuffix('VEVO')
+
+def artist_of(song):
+    """Who a song is by: its channel, or for "Busy Signal - Come Over" on a label's channel the name in front."""
+    name = channel_of(song)
+    title = re.sub(r'[(\[].*?[)\]]', '', song.get('title') or '')
+    if name != (song.get('channel') or song.get('uploader') or '') or (plain(name) and plain(name) in plain(title)):
+        return name
+    sides = [re.split(r'\s+(?:feat|ft|featuring)\b', side, maxsplit=1, flags=re.IGNORECASE)[0].strip()
+             for side in re.split(r'\s+[-–—]\s+', title, maxsplit=1)]
+    if len(sides) < 2 or VERSION.match(sides[1]):
+        return name
+    # "Africa - Toto" on TotoOfficial
+    own = next((side for side in sides if len(plain(side)) > 2 and plain(side) in plain(name)), sides[0])
+    return own if plain(own) and len(own) <= 60 else name
 
 def title_key(song):
     """The same for another upload of a song: without the artist in front and "(Official Video)"."""
     title = plain(re.sub(r'[(\[].*?[)\]]', '', song.get('title') or ''))
-    return title.removeprefix(plain(artist_of(song))) or title or song.get('id')
+    return title.removeprefix(plain(channel_of(song))) or title or song.get('id')
 
 def about(song, name):
     """Whether a song is by an artist, going by its channel or title."""

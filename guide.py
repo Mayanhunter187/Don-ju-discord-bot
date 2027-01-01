@@ -22,6 +22,7 @@ GUIDE = (
     "• **start a radio** goes on from this song, or with the last radio\n"
     "• **change the radio to** and an artist or genre, **turn off the radio**\n"
     "• **more** and an artist or genre, **less** and an artist, or **less of this artist**\n"
+    "• **add more** and an artist **to this radio**\n"
     "• **make it more chill**, **upbeat**, **throwbacks** or **deep cuts**, and **normal mood**\n"
     "\n**Your own playlists**\n"
     "• **make a playlist of** a genre, artists or **what we play most**\n"

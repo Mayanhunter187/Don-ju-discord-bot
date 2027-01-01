@@ -35,6 +35,13 @@ QUEUE_WORDS = r"(?:\W+(?:the|this|that|it|them|my|whole|entire|queue|cue|list|so
 MY_RADIO = "my radio"
 MINE = r"(my\W+(?:own\W+)?(?:radio|music|mix|songs|favou?rites|favou?rite\W+(?:songs|music)))(?:\W+(?:station|please|now))*"
 
+# "I want to add more Sublime to this radio"
+WANT = r"(?:(?:i(?:\W?d|\W+would)?\W+(?:want|like|love)(?:\W+to)?|(?:can|could|would) (?:you|we)|let\W?s|please)\W+)?"
+ADD = r"(?:(?:add|put|mix|throw|play|hear)\W+(?:in\W+)?)"
+SOME_MORE = r"(?:(?:some|a bit|a little|a lot)\W+)*more\W+(?:(?:of|songs by|music by|from|by)\W+)?"
+TO_RADIO = r"\W+(?:to|in|into|on|for)\W+(?:this|the|my|our)\W+(?:radio|station|mix)(?:\W+station)?(?:\W+please)?"
+# "add more Sublime and less Rebelution" is two things
+ONE_WISH = r"(?!.*\b(?:and|but|then)\W+(?:\w+\W+)?(?:more|less|fewer)\b)"
 # First match wins; a group is the command's argument
 RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
     ('radio', r"(?:play|make|do|turn)\W+(?:it|this|that)\W+(?:like|into|as)\W+(?:(?:a|the)\W+)?radio(?:\W+please)?"),
@@ -126,6 +133,9 @@ RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
     ('radio', r"(?:(?:play|start|put on|make|create)\W+)?(?:(?:me|us)\W+)?(?:(?:some|more|the)\W+)*(?:songs|music|stuff) (?:by|from)\W+(.+)|"
               r"(?:(?:play|start|put on|make|create)\W+)?(?:(?:a|an|the)\W+)?artist(?:\W+radio)?(?:\W+(?:for|of|from))?\W+(.+)"),
     # Steer the radio that's on
+    ('more', ONE_WISH + WANT + ADD + "?" + SOME_MORE + r"(?!(?:songs?|music|like|similar|volume|stuff|than)\b)(.+?)" + TO_RADIO),
+    ('more', ONE_WISH + WANT + r"(?:(?:add|put|mix|throw)\W+(?:in\W+)?)" + SOME_MORE
+             + r"(?!(?:songs?|music|like|similar|volume|stuff|than|to)\b)(?!.*\W(?:to|in|into|on)\W)(?!.*\W(?:next|after this)\b)(.+)"),
     ('more', r"(?:play\W+)?(?:(?:some|a bit|a little|a lot)\W+)*more\W+(?:(?:of|songs by|music by|from)\W+)?(?!(?:songs?|music|like|similar|volume|stuff|than)\b)(.+)"),
     ('less', r"(?:(?:play\W+)?(?:less|fewer)|no more|not so much)\W+(?!than\b)(?:(?:of|songs by|music by|from)\W+)?(.+)"),
     # "play stick figure radio", but not "play a song on the radio" or the song Car Radio
@@ -170,6 +180,11 @@ def parse_command(text):
     if not said.lower().startswith('stop') and (close := difflib.get_close_matches(said.lower(), COMMON, 1, CLOSE_ENOUGH)):
         return match_rules(close[0])
     return 'unknown', said
+
+def two_wishes(command):
+    """Whether "less Sublime and more Rebelution" was taken for one artist."""
+    name, argument = command
+    return name in ('more', 'less') and bool(re.search(r"\b(?:and|but|then)\W+(?:\w+\W+)?(?:more|less|fewer)\b", argument, re.IGNORECASE))
 
 def match_rules(said):
     for name, rule in RULES:

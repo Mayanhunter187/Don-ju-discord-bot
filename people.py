@@ -174,7 +174,7 @@ class People:
         """Someone showed what they think of a song. An artist alone is a song without an id."""
         if song.get('is_live'):
             return  # a stream says little about songs, and can't be played again later
-        self.waiting.setdefault(user_id, []).append(({**keep(song), 'channel': artist_of(song)}, points, time.time(), undo))
+        self.waiting.setdefault(user_id, []).append(({**keep(song), 'channel': song.get('channel') or song.get('uploader') or ''}, points, time.time(), undo))
 
     def take_back(self, user_id, song, points):
         """A song was skipped by mistake."""
