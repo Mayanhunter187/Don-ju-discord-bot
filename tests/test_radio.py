@@ -631,8 +631,7 @@ async def test_keep_playing_songs_like_this_starts_a_radio(on, monkeypatch):
     on.music.join = join
     on.player.radio = None
     on.player.queue._queue.clear()
-    on.player.current.data.update(id='now', title='Black', channel='Pearl Jam')
-    on.player.current.webpage_url = 'https://www.youtube.com/watch?v=nownownowno'
+    on.player.current.data.update(id='now', title='Black', channel='Pearl Jam', webpage_url='https://www.youtube.com/watch?v=nownownowno')
     mix_of(monkeypatch, *(tune(f'm{i}', f'M{i}') for i in range(8)))
     [keep] = on.music.player_card(on.player)[1][1]
     assert keep.label == 'Keep playing songs like this'

@@ -45,6 +45,10 @@ Radio starts, changes or stops a radio, and sets its mood: chill, upbeat, throwb
 people made for that (`VIBES` in `radio.py`). With nothing else waiting, one button keeps playing songs like this one.
 A new song gets a new one, and the old one is removed.
 
+Songs that were played stay in the chat, in a **Played** message above the player card
+(`played.py`): who queued each one, who skipped it, **More like this** to steer the radio
+towards it (or start one), and a list to play one again.
+
 A radio learns (`radio.py`): a song skipped in its first 30 seconds isn't played by a radio
 again and counts against its artist, one that's replayed counts for them. This is kept per
 server.
