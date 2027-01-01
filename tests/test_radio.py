@@ -4,11 +4,13 @@ import types
 
 import pytest
 
+import playercard
 import radiomenu
 from cogs import music, playlists
 from phrases import parse_command
-from radio import BATCH, LOW, Radio, Taste
-from tests.test_voice import ME, room, say, song  # noqa: F401 (room is a fixture)
+from radio import BATCH, LOW, Radio, Taste, vibe_named
+from style import panel
+from tests.test_voice import ME, names, room, say, song  # noqa: F401 (room is a fixture)
 
 def tune(video_id, artist, title=None):
     return song(video_id, channel=artist, duration=200) | ({'title': title} if title else {})
@@ -507,6 +509,194 @@ async def test_the_card_says_which_radio_is_on(on):
     on.player.radio.bias = {'Sublime': -1, 'KBong': 1}
     embed, rows = on.music.player_card(on.player)
     assert '-# 📻 Stick Figure radio  •  Less Sublime  •  More KBong' in embed.description
-    assert [b.name for b in rows[2]] == ['more', 'less', 'endradio']
+    assert names(rows) == ['back', 'pause', 'skip', 'more', 'less', 'station', 'vibe', 'queue', 'options', 'endradio', 'stop']
+    assert panel(embed, *rows).to_components() and rows[3][3].label == 'Stop everything'
     on.player.radio = None
-    assert len(on.music.player_card(on.player)[1]) == 2
+    assert names(on.music.player_card(on.player)[1]) == ['back', 'pause', 'skip', 'stop', 'station', 'queue', 'options']
+
+def dials(on):
+    return {item.kind: item for row in on.music.player_card(on.player)[1] for item in row if hasattr(item, 'kind')}
+
+def shown(dial):
+    return [option.label for option in dial.options if option.default]
+
+def press_of(on, **response):
+    """An interaction from the player card, and what was sent back."""
+    sent = []
+    on.bot.active = asyncio.Event()
+    on.bot.active.set()
+
+    async def reply(content=None, **kwargs):
+        sent.append(content)
+
+    async def defer(**kwargs):
+        pass
+
+    async def modal(form):
+        sent.append(form)
+
+    answer = types.SimpleNamespace(is_done=lambda: False, send_message=reply, defer=defer, send_modal=modal)
+    return types.SimpleNamespace(client=on.bot, guild=on.guild, channel=on.channel, user=on.user, response=answer,
+                                 followup=types.SimpleNamespace(send=reply)), sent
+
+async def test_the_dials_show_the_station_and_its_vibe(on):
+    on.player.current.data.update(channel='KBong', title='Lit', webpage_url='u')
+    assert shown(dials(on)['station']) == ['Stick Figure'] and shown(dials(on)['vibe']) == ['Vibe: normal']
+    options = {option.label: option.value for option in dials(on)['station'].options}
+    assert options['My radio'] == 'play:my radio' and options['Lit - KBong'] == 'like:u' and options['Reggae'] == 'play:Reggae'
+    assert len(options) <= 25 and len(set(options.values())) == len(options)
+    on.player.radio.recipe['vibe'] = 'chill'
+    assert shown(dials(on)['vibe']) == ['Vibe: chill'] and '🌊 Chill' in on.music.player_card(on.player)[0].description
+    on.player.radio = None
+    assert 'vibe' not in dials(on) and not shown(dials(on)['station'])
+    # A long name can't be a value, and the station that's on isn't offered again
+    on.music.taste(9).started('Long', 'x' * 120)
+    on.player.radio = Radio({'genre': 'Reggae'}, '📻 Reggae')
+    labels = [option.label for option in dials(on)['station'].options]
+    assert 'Long' not in labels and labels.count('Reggae') == 1
+
+async def test_turning_the_station_dial(on):
+    asked = []
+
+    async def queue_radio(press, search, include_song=True):
+        asked.append((search, include_song))
+        await press.response.send_message(embed=music.card('radio', 'Artist radio'))
+
+    async def join(press):
+        return True
+
+    on.music.queue_radio, on.music.join = queue_radio, join
+    interaction, sent = press_of(on)
+    dial = dials(on)['station']
+    first = dial.custom_id
+    await dial.turn_to(interaction, 'play:Reggae')
+    await dial.turn_to(interaction, 'like:u')
+    await dial.turn_to(interaction, 'on')
+    assert asked == [('Reggae', True), ('u', False)] and 'Artist radio by <@1>' in on.player.note[0]
+    assert dials(on)['station'].custom_id != first  # so Discord shows the station, not what was picked
+    await dial.turn_to(interaction, 'type')
+    [form] = sent
+    form.what._value = 'Sublime'
+    await form.on_submit(interaction)
+    assert asked[-1] == ('Sublime', True)
+    on.user.voice = None
+    await form.on_submit(interaction)
+    assert 'Join my voice channel' in sent[-1] and len(asked) == 3
+
+async def test_every_dial_on_a_card_is_answered(on):
+    answers = playercard.PlayerDials()
+    assert answers.is_persistent()
+    known = {item.custom_id for item in answers.children}
+    for _ in range(3):
+        assert {dial.custom_id for dial in dials(on).values()} <= known
+        on.player.turns += 1
+
+def playlists_of(monkeypatch, songs):
+    looked = []
+
+    async def find_playlists(search):
+        looked.append(search)
+        return [f'{search} {i}' for i in range(5)]
+
+    async def playlist_info(url):
+        return {'entries': [dict(entry) for entry in songs]}
+
+    monkeypatch.setattr(music, 'find_playlists', find_playlists)
+    monkeypatch.setattr(music, 'playlist_info', playlist_info)
+    return looked
+
+async def test_a_vibe_swaps_the_songs_and_stays(on, monkeypatch):
+    looked = playlists_of(monkeypatch, [tune(f'c{i}', f'C{i}') for i in range(30)])
+    on.player.radio.recipe = {'genre': 'Reggae'}
+    on.player.add([song('wish')])
+    interaction, _ = press_of(on)
+    await dials(on)['vibe'].turn_to(interaction, 'chill')
+    await settle()
+    assert looked == ['chill Reggae'] and on.player.radio.recipe == {'genre': 'Reggae', 'vibe': 'chill'}
+    assert on.queue()[0] == 'wish' and len(on.queue()) == 6 and all(name[0] == 'c' for name in on.queue()[1:])
+    assert 'Vibe: chill by <@1>' in on.player.note[0] and '5 new songs' in on.player.note[0]
+    assert all(entry['id'][0] == 'c' for entry in on.player.radio.pool)  # the next ones too
+    await on.music.find_more(on.player.radio)
+    assert looked == ['chill Reggae'] * 2
+    assert Radio.from_dict(json.loads(json.dumps(on.player.radio.to_dict()))).recipe['vibe'] == 'chill'
+
+    async def genre_songs(genre):
+        return [tune(f'n{i}', f'N{i}') for i in range(20)]
+
+    on.music.genre_songs = genre_songs
+    assert 'Vibe: normal' in await say(on, "Don'Ju, back to normal")
+    assert 'vibe' not in on.player.radio.recipe and on.queue()[1][0] == 'n'
+
+async def test_a_vibe_without_songs_changes_nothing(on, monkeypatch):
+    playlists_of(monkeypatch, [])
+    before, recipe = on.queue(), dict(on.player.radio.recipe)
+    assert 'stays as it was' in await say(on, "Don'Ju, make it more upbeat")
+    assert on.queue() == before and on.player.radio.recipe == recipe
+    on.player.radio = None
+    interaction, sent = press_of(on)
+    await playercard.Dial('vibe').turn_to(interaction, 'chill')
+    assert 'no radio on' in sent[0]
+
+async def test_what_a_vibe_looks_for(on, monkeypatch):
+    def topics(recipe, name='📻 Lit'):
+        return on.music.topics(Radio(recipe, name))
+
+    assert topics({'artists': ['A', 'B'], 'seeds': []}) == ['A', 'B'] and topics({'song': 's', 'topic': 'KBong'}) == ['KBong']
+    assert topics({'song': 's'}) == ['Lit']  # from before vibes
+    for i in range(4):
+        on.music.people.feel(ME, tune(f'k{i}', f'K{i % 2}'), 3)
+    assert set(topics({'person': ME, 'seeds': []})) == {'K0', 'K1'}
+    playlists_of(monkeypatch, [tune(f'c{i}', f'C{i}') for i in range(9)])
+    songs = await on.music.vibe_songs(Radio({'person': ME, 'seeds': []}, 'r'), 'old')
+    assert len(songs) == 9 and all(entry['new'] for entry in songs)
+
+def test_vibe_names():
+    assert [vibe_named(said) for said in ('Chill', 'upbeat music', 'old school', 'deep cuts', 'normal', 'chill reggae', 'Chillout', '')] == [
+        'chill', 'upbeat', 'old', 'deep', '', None, None, None]
+
+async def test_options_are_made_again_after_a_press(on):
+    interaction, _ = press_of(on)
+    views = []
+
+    async def edit_message(view):
+        views.append(view)
+
+    interaction.response.edit_message = edit_message
+    interaction.message = types.SimpleNamespace(flags=types.SimpleNamespace(ephemeral=True))
+    await playercard.Control('repeat', on.player).callback(interaction)
+    assert on.player.repeat == 'song'
+    labels = [item.label for item in views[0].walk_children() if getattr(item, 'label', None)]
+    assert 'Repeating song' in labels
+
+async def test_the_last_vibe_picked_wins(on, monkeypatch):
+    slow = asyncio.Event()
+
+    async def more_songs(radio):
+        vibe = radio.recipe.get('vibe')
+        if vibe == 'chill':
+            await slow.wait()
+        return [tune(f'{vibe}{i}', f'{vibe}{i}') for i in range(20)]
+
+    on.music.more_songs = more_songs
+    first = asyncio.ensure_future(playercard.Dial('vibe').turn_to(press_of(on)[0], 'chill'))
+    await settle()
+    await playercard.Dial('vibe').turn_to(press_of(on)[0], 'old')
+    slow.set()
+    await first
+    assert on.player.radio.recipe['vibe'] == 'old' and all(name.startswith('old') for name in on.queue())
+
+async def test_going_back_and_forth_between_vibes_never_runs_dry(on, monkeypatch):
+    playlists_of(monkeypatch, [tune(f'c{i}', f'C{i}') for i in range(12)])
+    for _ in range(6):
+        for vibe in ('chill', 'upbeat'):
+            await on.music.set_vibe(playercard.Press(press_of(on)[0]), vibe)
+            assert len(on.queue()) >= BATCH and len(set(on.queue())) == len(on.queue())
+            on.player.queue._queue.popleft()
+    assert not any(entry['id'][0] in 'su' for entry in on.player.radio.past)
+
+async def test_a_vibe_while_the_queue_repeats_replaces_the_songs(on, monkeypatch):
+    playlists_of(monkeypatch, [tune(f'c{i}', f'C{i}') for i in range(30)])
+    on.player.repeat = 'queue'
+    for vibe in ('chill', 'upbeat', 'old'):
+        await on.music.set_vibe(playercard.Press(press_of(on)[0]), vibe)
+    assert len(on.queue()) == BATCH

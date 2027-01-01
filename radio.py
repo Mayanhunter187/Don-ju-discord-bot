@@ -24,6 +24,23 @@ SONG_KEYS = ('id', 'title', 'webpage_url', 'duration', 'channel')
 FAMILIAR = 4  # songs they know to each new one, on someone's own radio
 APART = 20  # songs before one they know may come again there
 
+# What a radio can lean to: (name, what it is, emoji, what playlists to look for, how people say it)
+VIBES = {
+    'chill': ("Chill", "Slower and mellow", '🌊', "chill {}", r"chill(?:er|ed)?|mellow(?:er)?|relax(?:ed|ing)|calm(?:er)?|slower"),
+    'upbeat': ("Upbeat", "More energy", '🔥', "upbeat {}", r"upbeat|energy|energetic|hyped?|party|faster"),
+    'old': ("Throwbacks", "Older songs and classics", '📼', "old school {} classics", r"throwbacks?|old(?:er)? school|older|oldies|classics"),
+    'deep': ("Deep cuts", "Songs fewer people know", '💎', "underground {}", r"deep cuts?|underground|hidden gems?|lesser known"),
+}
+NORMAL = r"normal|usual|regular"
+VIBE_WORDS = '|'.join([*(said for *_, said in VIBES.values()), NORMAL])
+
+def vibe_named(said):
+    """The vibe someone means: its key, '' for back to normal, or None if it's no vibe."""
+    said = re.sub(r"(?:\W+(?:vibes?|songs?|music|stuff|please))+\W*$", '', said.strip(), flags=re.IGNORECASE)
+    if re.fullmatch(NORMAL, said, re.IGNORECASE):
+        return ''
+    return next((key for key, (*_, words) in VIBES.items() if re.fullmatch(words, said, re.IGNORECASE)), None)
+
 def plain(text):
     """Letters and digits only, so "bass nectar" is "Bassnectar"."""
     return re.sub(r'[\W_]+', '', text or '').lower()
@@ -75,11 +92,15 @@ class Taste:
                 del self.artists[next(iter(self.artists))]
 
     def like(self, song):
+        if song.get('is_live'):
+            return
         self._move(song, 1)
         if song.get('id') in self.never:
             self.never.remove(song['id'])
 
     def dislike(self, song):
+        if song.get('is_live'):
+            return
         self._move(song, -1)
         if song.get('id') and song['id'] not in self.never:
             self.never = [*self.never, song['id']][-HEARD_MAX:]
@@ -88,7 +109,7 @@ class Taste:
         self.radios = [*(radio for radio in self.radios if radio[0] != name), [name, search]][-RADIOS_KEPT:]
 
     def count(self, song):
-        if song.get('id'):
+        if song.get('id') and not song.get('is_live'):
             self.plays[song['id']] = self.plays.pop(song['id'], 0) + 1
             if len(self.plays) > PLAYS_KEPT:  # the one played least, longest ago
                 del self.plays[min(self.plays, key=self.plays.get)]
@@ -122,6 +143,7 @@ class Radio:
         self.bias = dict(bias or {})  # artist -> 1 for more, -1 for less
         self.filling = False
         self.retry_at = 0
+        self.turning = None  # the last vibe someone picked, while it's looked up
 
     def to_dict(self):
         return {key: getattr(self, key) for key in self.SAVED}
@@ -201,6 +223,15 @@ class Radio:
         again = {key for song in old for key in (song['id'], title_key(song))}
         self.heard = [key for key in self.heard if key not in again]
         self.add(old)
+
+    def start_fresh(self, songs):
+        """For another vibe: what was played for the old one doesn't come back, and these may have been heard if few are new."""
+        self.past = []
+        heard = set(self.heard)
+        if sum(not {song['id'], title_key(song)} & heard for song in songs) < BATCH:
+            lately = set(self.heard[-2 * BATCH:])  # an id and a title each
+            again = {key for song in songs for key in (song['id'], title_key(song))} - lately
+            self.heard = [key for key in self.heard if key not in again]
 
     def add_favourites(self, songs):
         """More for someone's own radio. Songs they know come again after a while, or only new ones would be left."""

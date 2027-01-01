@@ -3,6 +3,7 @@ import difflib
 import re
 
 from genres import find_genre
+from radio import VIBE_WORDS
 
 # How the speech model writes "Don'Ju" ("Don'Ju's", "Don't'Ju", "Don'Juice").
 # "Don't you" is left out: people say that all the time.
@@ -63,6 +64,10 @@ RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
                + AMOUNT + r"|up|down|max|full|half)(?:\W*(?:percent|a bit|a little|please))*\W*"),
     ('volume', r"(?:turn|crank)\W+(?:(?:it|that|this|the music|the volume|the song)\W+)?(up|down)(?:\W+(?:the music|the volume|the song|a bit|a little|please))*"),
     ('volume', r"(?:make it\W+)?(?:(?:a bit|a little)\W+)?(louder|quieter|softer|mute|unmute)" + FILLER),
+    # "make it more chill", "upbeat vibes", "change the vibe to throwbacks"
+    ('more', r"(?:make|keep|play)\W+(?:(?:it|this|the (?:radio|music|vibe)|something)\W+)(?:(?:a bit|a little|more)\W+)*(" + VIBE_WORDS + r")(?:\W+(?:vibes?|again|please))*|"
+             r"(?:(?:change|switch|set|turn)\W+(?:the\W+)?vibes?\W+(?:back\W+)?to|(?:go\W+)?back\W+to)\W+(?:the\W+)?(" + VIBE_WORDS + r")(?:\W+(?:vibes?|please))*|"
+             r"(?:some\W+|more\W+)*(" + VIBE_WORDS + r")\W+vibes?(?:\W+please)?"),
     ('pause', r"(?:pause|hold on|hang on)" + FILLER),
     ('resume', r"(?:resume|unpause|un-pause|continue|keep playing|play)(?:\W+(?:the music|the song|it|playing|please|now))*"),
     ('back', r"(?:go\W+)?(?:back|previous)(?:\W+a)?" + FILLER + r"|"

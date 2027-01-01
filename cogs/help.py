@@ -34,9 +34,9 @@ class Help(commands.Cog):
 
             # Playback Controls
             playback_cmds = [
-                ("play", "Play a song from YouTube (song or playlist URL, search, or `random` for a cached song)"),
+                ("play", "Play a song, a set or a live stream (a link, a search, or `random` for a cached song)"),
                 ("radio", "Songs of a genre, artists or like a song. It keeps going. `my radio` plays what you like"),
-                ("more", "Steer the radio towards an artist, or away with `/less`"),
+                ("more", "Steer the radio towards an artist or a vibe like `chill`, or away with `/less`"),
                 ("mytaste", "Show what I learned you like, or make me forget it"),
                 ("playing", "Show the current song and its progress"),
                 ("playlist", "Play a saved playlist, or one from YouTube"),

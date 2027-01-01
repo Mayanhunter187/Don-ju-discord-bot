@@ -51,6 +51,7 @@ GUIDE = (
     "• **start a radio** goes on from this song, or with the last radio\n"
     "• **change the radio to** and an artist or genre, **turn off the radio**\n"
     "• **more** and an artist or genre, **less** and an artist, or **less of this artist**\n"
+    "• **make it more chill**, **upbeat**, **throwbacks** or **deep cuts**, and **normal vibe**\n"
     "\n**Your own playlists**\n"
     "• **make a playlist of** a genre, artists or **what we play most**\n"
     "• **save this as** and a name, then **play the playlist** and that name\n"
@@ -210,7 +211,7 @@ class Voice(commands.Cog):
         if room := self.rooms.get(guild.id):
             room.stop.set()
         self.changed(guild)
-        return card('mic_off', "I stopped listening", "**/listen** or the microphone button on the player turns it back on.")
+        return card('mic_off', "I stopped listening", "**/listen** or Options on the player turns it back on.")
 
     def changed(self, guild):
         self.music.save_state()

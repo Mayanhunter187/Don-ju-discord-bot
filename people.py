@@ -172,6 +172,8 @@ class People:
 
     def feel(self, user_id, song, points, undo=False):
         """Someone showed what they think of a song. An artist alone is a song without an id."""
+        if song.get('is_live'):
+            return  # a stream says little about songs, and can't be played again later
         self.waiting.setdefault(user_id, []).append(({**keep(song), 'channel': artist_of(song)}, points, time.time(), undo))
 
     def take_back(self, user_id, song, points):

@@ -718,10 +718,23 @@ def test_a_title_cannot_format_the_card():
     assert music.link('a [b](c) *d*', 'u') == r'[a \[b\](c) \*d\*](u)' and music.decorate('x_y') == r'x\_y'
 
 
-@pytest.mark.parametrize('song', [{'is_live': True}, {'live_status': 'is_live'}, {'live_status': 'is_upcoming'}])
-def test_a_stream_that_is_still_on_is_refused(song):
-    with pytest.raises(ValueError, match='live right now'):
+def test_live_streams_play_from_youtube_and_twitch_once_they_are_on():
+    for song in ({'is_live': True}, {'is_live': True, 'extractor_key': 'Youtube'}, {'is_live': True, 'extractor_key': 'TwitchStream'}):
         music.check_length(song)
+    with pytest.raises(ValueError, match='only play live streams from'):
+        music.check_length({'is_live': True, 'extractor_key': 'Generic'})
+    with pytest.raises(ValueError, match="hasn't started"):
+        music.check_length({'live_status': 'is_upcoming'})
+
+def test_a_stream_uses_only_its_sound_or_else_the_smallest_picture():
+    def kind(name, height, sound, url='https://x/'):
+        return {'url': url + name, 'height': height, 'vcodec': 'avc1' if height else 'none', 'acodec': sound}
+
+    big, small, mute, sound = kind('big', 1080, 'mp4a'), kind('small', 144, 'mp4a'), kind('mute', 144, 'none'), kind('sound', None, None)
+    assert music.live_sound(big | {'formats': [mute, small, big, sound]}) == 'https://x/sound'
+    assert music.live_sound(big | {'formats': [mute, small, big]}) == 'https://x/small'
+    with pytest.raises(ValueError, match='sound of that stream'):
+        music.live_sound(kind('file', None, None, 'file:///etc/'))
 
 def test_whole_sets_play_from_a_playlist_but_not_on_a_radio():
     entries = [entry('song'), entry('set', 3600), entry('longer', 5401)]
