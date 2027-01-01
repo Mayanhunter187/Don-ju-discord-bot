@@ -7,6 +7,7 @@ import discord
 from discord import ui
 
 import radiomenu
+from radio import VIBES
 from style import LOOK, NO_MENTIONS, card, err, icon, panel
 
 log = logging.getLogger(__name__)
@@ -23,17 +24,14 @@ BUTTONS = {
     'repeat': ('repeat', 1, True, lambda music, press: music.repeat.callback(music, press, 'next')),
     'listen': ('mic', 1, False, lambda music, press: music.bot.get_cog('Voice').toggle(press)),
     'radio': ('radio', 1, False, lambda music, press: radiomenu.show(music, press.interaction)),
-    # While a radio is on
+    # These steer a radio. Without one, 'more' starts one like the song.
     'more': ('added', 2, True, lambda music, press: music.more.callback(music, press, 'this')),
     'less': ('remove', 2, True, lambda music, press: music.less.callback(music, press, 'this')),
     'endradio': ('stop', 2, False, lambda music, press: music.skip.callback(music, press, 'radio')),
+    'mood': ('🎚️', 2, False, lambda music, press: show_moods(music, press)),
     'undo': ('undo', 2, False, lambda music, press: music.undo.callback(music, press)),
 }
-
-
-STEER = ('more', 'less')
-DIALS = ('station', 'vibe')
-DIAL_IDS = 4  # see Dial
+MENU_SECONDS = 180
 
 
 class Press:
@@ -55,7 +53,8 @@ class Press:
         self.response = SimpleNamespace(send_message=self.reply, defer=self.defer)
 
     async def defer(self, **kwargs):
-        await self.interaction.response.defer()
+        if not self.interaction.response.is_done():
+            await self.interaction.response.defer()
 
     async def edit_original_response(self, *, content=None, **kwargs):
         """Where a command says how it's going: on the player card, or to only them when it didn't work."""
@@ -71,7 +70,8 @@ class Press:
     async def reply(self, content=None, *, embed=None, ephemeral=False, **kwargs):
         if ephemeral or self.private:
             shown = {'embed': embed} if embed else {'content': content}
-            await self.interaction.response.send_message(ephemeral=True, **shown)
+            done = self.interaction.response.is_done()
+            await (self.interaction.followup.send if done else self.interaction.response.send_message)(ephemeral=True, **shown)
         else:
             self.did = embed.description.split('\n')[0].removeprefix('### ')
 
@@ -91,8 +91,9 @@ class Control(ui.Button):
         elif name == 'listen':
             label = 'Stop listening' if listening else 'Start listening'
         else:
-            label = {'undo': 'Bring back', 'more': 'More like this', 'less': 'Less like this', 'endradio': 'Stop radio',
-                     'stop': 'Stop everything' if player and player.radio else label}.get(name, label)
+            on = player and player.radio
+            label = {'undo': 'Bring back', 'more': 'More like this' if on else 'Keep playing songs like this', 'less': 'Less like this',
+                     'radio': 'Change radio' if on else 'Pick a radio', 'mood': 'Change mood', 'endradio': 'Stop radio'}.get(name, label)
         # The same id on every card, so cards from before an update keep working
         super().__init__(emoji=icon(picture) if picture in LOOK else picture, label=label, row=row, custom_id=f'don-ju:{name}',
                          disabled=bool(player and needs_song and not player.current))
@@ -105,7 +106,7 @@ class Control(ui.Button):
 
 
 async def run(interaction, press, name, action, private=None):
-    """Do what a button or dial is for, and say on the player card who did what. private: makes the options again, if it was pressed there."""
+    """Do what a button is for, and say on the player card who did what. private: makes the options again, if it was pressed there."""
     try:
         await action()
     except Exception as e:
@@ -125,45 +126,39 @@ async def run(interaction, press, name, action, private=None):
         player.say(f"{press.did} by {interaction.user.mention}{f' • {press.detail}' if press.detail else ''}")
 
 
-class Dial(ui.Select):
-    """A list on the player card that shows what's picked: the station, or its vibe.
-
-    Discord keeps showing what someone picked, also when it didn't work or when the radio
-    was changed by voice since. A list with another id starts fresh, so it gets the next
-    of a few ids each time it's used or the radio changes.
-    """
-    def __init__(self, kind, turn=0, options=None):
-        super().__init__(custom_id=f'don-ju:{kind}:{turn % DIAL_IDS}', options=options or [discord.SelectOption(label='-')],
-                         placeholder="Start a radio: pick a station")
-        self.kind = kind
+class MoodButton(ui.Button):
+    def __init__(self, vibe, label, emoji, on):
+        super().__init__(label=label, emoji=emoji, style=discord.ButtonStyle.green if on else discord.ButtonStyle.grey)
+        self.vibe = vibe
 
     async def callback(self, interaction):
-        await self.turn_to(interaction, self.values[0])
-
-    async def turn_to(self, interaction, choice):
         music = interaction.client.get_cog('Music')
-        if choice == 'type':
-            await interaction.response.send_modal(radiomenu.Ask(music, self.typed))
-        elif choice == 'on':
-            await interaction.response.defer()
-        else:
-            press = Press(interaction)
-            if self.kind == 'vibe':
-                def action():
-                    return music.set_vibe(press, '' if choice == 'normal' else choice)
-            else:
-                how, _, search = choice.partition(':')
+        press = Press(interaction)
+        # The player card says how it's going, so this menu can go
+        await interaction.response.defer()
+        with contextlib.suppress(discord.HTTPException):
+            await interaction.delete_original_response()
+        await run(interaction, press, 'mood', lambda: music.set_vibe(press, self.vibe))
 
-                def action():
-                    return radiomenu.start(music, press, search, include_song=how != 'like')
-            await run(interaction, press, self.kind, action)
-        if player := music.players.get(interaction.guild.id):
-            player.dialled = None
-            player.refresh()
 
-    async def typed(self, interaction, search):
-        if await allowed(interaction):  # they may have left meanwhile
-            await self.turn_to(interaction, f'play:{search}')
+class MoodMenu(ui.View):
+    def __init__(self, radio):
+        super().__init__(timeout=MENU_SECONDS)
+        now = radio.recipe.get('vibe') or ''
+        self.add_item(MoodButton('', "Normal", '📻', not now))
+        for key, (name, _, emoji, *_) in VIBES.items():
+            self.add_item(MoodButton(key, name, emoji, key == now))
+
+    async def interaction_check(self, interaction):
+        return await allowed(interaction)
+
+
+async def show_moods(music, press):
+    player = music.players.get(press.guild.id)
+    if not player or not player.radio:
+        return await press.reply(err("There's no radio on."), ephemeral=True)
+    text = '\n'.join([f"{icon('radio')} **What mood should the radio be in?**", *(f"{emoji} **{name}**: {what.lower()}" for name, what, emoji, *_ in VIBES.values())])
+    await press.interaction.response.send_message(text, view=MoodMenu(player.radio), ephemeral=True)
 
 
 def options_panel(music, guild_id):
@@ -179,23 +174,15 @@ async def show_options(music, press):
     await press.interaction.response.send_message(view=options_panel(music, press.guild.id), ephemeral=True, allowed_mentions=NO_MENTIONS)
 
 
-def player_rows(music, player, *, voice, listening):
-    """The buttons and dials for the player card. Without a song, only the ones that do something."""
-    def buttons(*names):
-        return [Control(name, player, listening) for name in names]
-
-    now = (player.radio.group, player.radio.recipe.get('vibe')) if player.radio else ()
-    if player.dialled != now:
-        player.dialled = now
-        player.turns += 1
-    station = [Dial('station', player.turns, radiomenu.stations(music, player.guild.id))]
-    if not (player.current or player.loading):
-        names = [*(['undo'] if player.dropped else []), *(['endradio'] if player.radio else []), *(['listen'] if voice else [])]
-        return [station, *([buttons(*names)] if names else [])]
-    if not player.radio:
-        return [buttons('back', 'pause', 'skip', 'stop'), station, buttons('queue', 'options')]
-    return [buttons('back', 'pause', 'skip', *STEER), station, [Dial('vibe', player.turns, radiomenu.vibes(player.radio))],
-            buttons('queue', 'options', 'endradio', 'stop')]
+def player_rows(player, *, voice, listening):
+    """The buttons for the player card. Without a song, only the ones that do something."""
+    if player.current or player.loading:
+        rows = [('back', 'pause', 'skip', 'stop'),
+                ('more', 'less', 'mood', 'radio', 'endradio') if player.radio else ('more', 'radio'),
+                ('queue', 'options')]
+    else:
+        rows = [['radio', *(['endradio'] if player.radio else []), *(['undo'] if player.dropped else []), *(['listen'] if voice else [])]]
+    return [[Control(name, player, listening) for name in row] for row in rows]
 
 
 async def allowed(interaction):
@@ -220,18 +207,6 @@ class PlayerButtons(ui.View):
         super().__init__(timeout=None)
         for name in BUTTONS:
             self.add_item(Control(name))
-
-    async def interaction_check(self, interaction):
-        return await allowed(interaction)
-
-
-class PlayerDials(ui.View):
-    """Answers for one of the dials on every player card."""
-
-    def __init__(self, kind):
-        super().__init__(timeout=None)
-        for turn in range(DIAL_IDS):
-            self.add_item(Dial(kind, turn))
 
     async def interaction_check(self, interaction):
         return await allowed(interaction)

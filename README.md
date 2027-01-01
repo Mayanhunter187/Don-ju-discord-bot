@@ -9,7 +9,7 @@ downloaded once and cached on disk, and the queue survives restarts.
 |---|---|
 | `/play <url or search>` | Play a URL, or pick from the top five search results. A playlist URL adds its first 100 songs. `random` plays a cached song. |
 | `/radio [genre, artist, song or url]` | `my radio` plays songs you like with a few new ones. On its own, a menu with the song that's on, recent radios and genres. Songs of a genre (`genres.py`), of an artist or several mixed with similar ones, or like a song. All come from the Mixes YouTube makes. It queues 5 at a time and keeps going until `/skip playlist` or `/stop`. |
-| `/more <artist, genre, vibe or this>`, `/less <artist or this>` | Steer the radio that's on. `this` goes by the song that's playing: more brings similar songs, less skips it, leaves its artist off and puts similar songs off. |
+| `/more <artist, genre, mood or this>`, `/less <artist or this>` | Steer the radio that's on. `this` goes by the song that's playing: more brings similar songs, less skips it, leaves its artist off and puts similar songs off. |
 | `/mytaste` | Show only you what the bot learned you like, take things off it, or start over |
 | `/playing` | Show the current song and its progress |
 | `/playlist <name or url>` | Play a saved playlist, or one from YouTube, up to 100 songs |
@@ -39,8 +39,8 @@ skips them; one that breaks off is joined again. Playlists have to be public or 
 a link to a song inside a playlist (`watch?v=...&list=...`) plays just that song.
 
 What's playing is one message, the player card, with buttons for most of the above; Options has the rest.
-Its station list shows the radio that's on and starts another. While one is on, the vibe list makes it
-chill, upbeat, throwbacks or deep cuts, from playlists people made for that (`VIBES` in `radio.py`).
+Its buttons keep the music going with songs like the one that's on, or pick another radio. While one is on,
+Change mood makes it chill, upbeat, throwbacks or deep cuts, from playlists people made for that (`VIBES` in `radio.py`).
 A new song gets a new one, and the old one is removed.
 
 A radio learns (`radio.py`): a song skipped in its first 30 seconds isn't played by a radio

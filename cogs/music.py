@@ -27,7 +27,7 @@ import youtube
 from genres import find_genre, without_genre
 from people import ASKED, FINISHED, LESS, MORE, RADIO_MIN, REPLAYED, SKIPPED, People, unknown_to
 from phrases import MY_RADIO, new_volume, seek_target, skip_count, song_numbers
-from playercard import DIALS, PlayerButtons, PlayerDials, player_rows
+from playercard import PlayerButtons, player_rows
 import radiomenu
 import tastecard
 from radio import BATCH, FAMILIAR, LONGEST, LOW, POOL_MAX, RETRY_SECONDS, VIBES, Radio, Taste, about, artist_of, plain, vibe_named
@@ -377,7 +377,9 @@ async def announce(interaction, embed):
 def radio_line(radio):
     """Which radio is on, and what people asked more and less of."""
     vibe = VIBES.get(radio.recipe.get('vibe'))
-    return meta(decorate(radio.name) + " radio", vibe and f"{vibe[2]} {vibe[0]}", *(f"{'More' if way > 0 else 'Less'} {escape(shorten(name, 40))}" for name, way in radio.bias.items()))
+    name = tidy(radio.name.removeprefix('📻 '))
+    return f"{icon('radio')} **Radio:** {'songs like ' if 'song' in radio.recipe else ''}{escape(name)}" + ''.join(
+        f"  •  {part}" for part in (vibe and f"{vibe[2]} {vibe[0]}", *(f"{'More' if way > 0 else 'Less'} {escape(shorten(who, 40))}" for who, way in radio.bias.items())) if part)
 
 def queue_items(songs):
     """The queue as people see it: a list of lists of songs.
@@ -663,8 +665,6 @@ class MusicPlayer:
     disliked = None  # (user id, song, points) of the last song someone didn't like, for /undo
     there = ()  # who was there when the song started
     rejoining = False  # looking up a stream that broke off
-    turns = 0  # picks the ids of the dials on the card (playercard.py)
-    dialled = None  # the radio and vibe they showed last
 
     def position(self):
         """How far into the song it is, in seconds."""
@@ -1055,8 +1055,6 @@ class Music(commands.Cog):
         self.idle_task = asyncio.create_task(self.leave_when_idle())
         # Answers the buttons of every player card, also from before a restart
         self.bot.add_view(PlayerButtons())
-        for kind in DIALS:
-            self.bot.add_view(PlayerDials(kind))
     async def cog_unload(self):
         for task in (self.store_task, self.stats_task, self.idle_task):
             if task:
@@ -1469,7 +1467,7 @@ class Music(commands.Cog):
         """The player card and its buttons."""
         voice = self.bot.get_cog('Voice')
         listening = bool(voice) and self.prefs(player.guild.id).on
-        rows = player_rows(self, player, voice=bool(voice), listening=listening)
+        rows = player_rows(player, voice=bool(voice), listening=listening)
         note = player.note[0] if player.note and time.monotonic() - player.note[1] < NOTE_SECONDS else None
         note = note and f"-# {note}"
         # Only what's different from usual; the buttons show the rest
@@ -1482,7 +1480,7 @@ class Music(commands.Cog):
                 return card('loading', link(song_name(song, 100), song.get('webpage_url')),
                             meta("Getting it ready"), note, status, thumbnail=song.get('thumbnail')), rows
             return card('music', "Nothing is playing",
-                        "Say **\"Don'Ju, play\"** and a song name, or use `/play`." if listening else "Add something with `/play`, or start a radio below.",
+                        "Say **\"Don'Ju, play\"** and a song name, or use `/play`." if listening else "Add something with `/play`, or pick a radio below.",
                         note), rows
 
         bar = None
@@ -1506,11 +1504,12 @@ class Music(commands.Cog):
             coming = ["**Up next**" + (", when you skip the stream or it ends" if live else ''), *coming,
                       meta(f"and {more} more" if more > 0 else "and more from the radio" if player.radio else None,
                            listening and len(waiting) > 2 and f"Say \"skip song 2\" or \"skip songs 2 to {min(len(waiting), 5)}\"")]
-        below = [line for line in (bar, note, status, *(['---', *coming] if coming else [])) if line]
+        below = [line for line in (bar, note, status, *(['---', *coming] if coming else []),
+                             *(['---', radio_line(player.radio)] if player.radio else [])) if line]
         queued = queued_by(source.data)
         return card('pause' if player.paused else 'play', "Paused" if player.paused else "Now playing",
                     f"**{link(song_heading(source.data), source.webpage_url)}**", artist_line(source.data),
-                    song_stats(source.data, self.stats.plays(source.data.get('id'))), queued and f"-# {queued}", player.radio and radio_line(player.radio),
+                    song_stats(source.data, self.stats.plays(source.data.get('id'))), queued and f"-# {queued}",
                     below and '---', *below, image=source.thumbnail), rows
 
     async def queue_song(self, interaction: discord.Interaction, query: str, front=False, wanted=True):
@@ -1712,7 +1711,7 @@ class Music(commands.Cog):
         songs.sort(key=lambda song: song['id'] != video_id)
         name = shorten(seed.get('title') or data.get('title') or 'that song', 200)
         own = next((song for song in songs if song['id'] == video_id), {'id': video_id, 'title': name})
-        return SimpleNamespace(recipe={'song': video_id, 'seeds': [video_id], 'topic': artist_of(own) or name}, name=name, title="Radio", songs=songs, seed=own,
+        return SimpleNamespace(recipe={'song': video_id, 'seeds': [video_id], 'topic': artist_of(own) or name}, name=name, title="More songs like this", songs=songs, seed=own,
                                description=f"Songs like **{link(name, f'https://www.youtube.com/watch?v={video_id}')}**")
 
     async def my_radio(self, user):
@@ -1798,7 +1797,7 @@ class Music(commands.Cog):
         player = self.players.get(interaction.guild.id)
         radio = player.radio if player else None
         if not radio:
-            return await interaction.response.send_message(err("There's no radio on. Start one first, then pick its vibe."), ephemeral=True)
+            return await interaction.response.send_message(err("There's no radio on. Start one first, then pick its mood."), ephemeral=True)
         await interaction.response.defer(ephemeral=True)
         await interaction.edit_original_response(content=f"{icon('tuning')} **Tuning the radio...**")
         recipe = {key: value for key, value in radio.recipe.items() if key != 'vibe'} | ({'vibe': vibe} if vibe else {})
@@ -1817,7 +1816,7 @@ class Music(commands.Cog):
             return await interaction.edit_original_response(content=err(f"I couldn't find enough songs for **{name}**, so the radio stays as it was."))
         radio.recipe = recipe
         radio.start_fresh(songs)
-        await self.steered(interaction, f"Vibe: {name.lower()}", None, self.retune(player, songs, fresh=True))
+        await self.steered(interaction, f"Mood: {name.lower()}", None, self.retune(player, songs, fresh=True))
 
     async def more_songs(self, radio):
         """New songs for a radio, from the ones people listened to and what it's about."""
@@ -2194,7 +2193,7 @@ class Music(commands.Cog):
 
     @radio.autocomplete('song')
     async def radio_choices(self, interaction: discord.Interaction, current: str):
-        return [app_commands.Choice(name=label[:100], value=search) for label, _, search, _ in radiomenu.suggestions(self, interaction.guild.id)
+        return [app_commands.Choice(name=label[:100], value=search) for label, _, search in radiomenu.suggestions(self, interaction.guild.id)
                 if search and len(search) <= 100 and current.lower() in label.lower()][:25]
 
     @app_commands.command(name="mytaste", description="Shows only you what I learned you like, and forgets what you want")
