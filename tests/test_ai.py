@@ -129,7 +129,7 @@ async def test_ask_does_it_and_says_who_asked(room):  # noqa: F811
     interaction, told = typed(room)
     await voice.Voice.ask.callback(room.voice, interaction, "Don'Ju, skip")
     card = room.channel.messages[-1].text
-    assert told == ['deferred', 'deleted'] and 'asked: "skip"' in card and 'Skipped' in card and 'voice command' not in card
+    assert told == ['deferred', 'deleted'] and 'asked: "skip"' in card and 'Me skipped a song' in card and 'voice command' not in card
     assert room.guild.voice_client.stopped == 1
 
 
@@ -203,3 +203,10 @@ def test_who_a_song_is_by(title, channel, artist):
 def test_songs_with_the_artist_last_stay_apart():
     first, second = ({'id': title, 'title': title, 'channel': 'Some Fan'} for title in ('Africa - Toto', 'Rosanna - Toto'))
     assert title_key(first) != title_key(second)
+
+
+async def test_headings_say_who_did_it(room):  # noqa: F811
+    for said, heading in (('shuffle', 'Me shuffled the queue'), ('volume 60', 'Me set the volume to 60%'), ('remove 1', 'Me removed a song from the queue'),
+                          ('skip 2', 'Me skipped 2 songs'), ('undo', 'Me brought back 2 songs'), ('stop', 'Me stopped the music')):
+        await voice.Voice.ask.callback(room.voice, typed(room)[0], said)
+        assert heading in room.channel.messages[-1].text, said

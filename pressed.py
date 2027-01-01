@@ -93,7 +93,7 @@ async def run(interaction, press, name, action, private=None):
                 await interaction.response.defer()
     player = music.players.get(interaction.guild.id)
     if press.did and player:
-        player.say(f"{press.did} by {interaction.user.mention}{f' • {press.detail}' if press.detail else ''}")
+        player.say(f"**{interaction.user.mention}**: {press.did}{f' • {press.detail}' if press.detail else ''}")
 
 
 async def act(interaction, name, action):

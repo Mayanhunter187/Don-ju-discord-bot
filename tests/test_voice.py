@@ -289,8 +289,8 @@ def test_song_numbers(said, expected):
 async def test_skipping_by_number(room):
     stopped = room.guild.voice_client.stopped
     said = await say(room, "Don'Ju, skip song 2")
-    assert 'Skipped from the queue' in said and 'Song b' in said and room.queue() == ['a', 'c', 'd']
-    assert 'Skipped 2 songs' in await say(room, "Don'Ju, skip songs 2 to 9") and room.queue() == ['a']
+    assert 'skipped a song from the queue' in said and 'Song b' in said and room.queue() == ['a', 'c', 'd']
+    assert 'skipped 2 songs' in await say(room, "Don'Ju, skip songs 2 to 9") and room.queue() == ['a']
     assert room.guild.voice_client.stopped == stopped  # the song goes on
     assert 'only 1 waiting' in await say(room, "Don'Ju, skip song 4") and room.queue() == ['a']
     await say(room, "Don'Ju, undo")
@@ -317,7 +317,7 @@ async def test_leave_is_typed_and_keeps_the_queue(room):
         replies.append(text or text_of(view))
 
     def person(user_id):
-        return SimpleNamespace(guild=room.guild, user=SimpleNamespace(id=user_id, mention='<@1>'),
+        return SimpleNamespace(guild=room.guild, user=SimpleNamespace(id=user_id, mention='<@1>', display_name='Me'),
                                response=SimpleNamespace(send_message=answer, is_done=lambda: False))
 
     leave = music.Music.leave.callback
@@ -325,7 +325,7 @@ async def test_leave_is_typed_and_keeps_the_queue(room):
     await leave(room.music, person(77))
     assert 'People are listening' in replies[-1] and room.guild.voice_client
     await leave(room.music, person(ME))
-    assert 'Left General' in replies[-1] and '/undo' in replies[-1]
+    assert 'Me sent me out of General' in replies[-1] and '/undo' in replies[-1]
     assert not room.guild.voice_client and not room.music.players
     assert [s['id'] for s in room.music.left_queues[9][0]] == ['now', 'a', 'b', 'c', 'd']
     await leave(room.music, person(ME))
@@ -521,20 +521,20 @@ async def say(room, text):
     return room.channel.messages[-1].text if room.channel.messages else None
 
 async def test_skip_and_stop(room):
-    assert 'Skipped' in await say(room, "Don'Ju, skip")
+    assert 'skipped' in await say(room, "Don'Ju, skip")
     assert room.guild.voice_client.stopped == 1
     assert room.queue() == ['a', 'b', 'c', 'd']
-    assert 'Stopped' in await say(room, "Don'Ju, stop")
+    assert 'Me stopped the music' in await say(room, "Don'Ju, stop")
     assert room.guild.voice_client.stopped == 2
     assert room.queue() == []
 
 async def test_skip_several(room):
     said = await say(room, "Don'Ju, skip three songs")
-    assert 'Skipped 3 songs' in said and 'Song a' in said and 'Song b' in said and 'Song c' not in said and '2 left' in said
+    assert 'skipped 3 songs' in said and 'Song a' in said and 'Song b' in said and 'Song c' not in said and '2 left' in said
     assert room.queue() == ['c', 'd'] and room.guild.voice_client.stopped == 1
     # More than there are skips them all
     said = await say(room, "Don'Ju, skip 50")
-    assert 'Skipped 3 songs' in said and 'queue is empty' in said
+    assert 'skipped 3 songs' in said and 'queue is empty' in said
     assert room.queue() == []
 
 @pytest.mark.parametrize('said, count', [('all', 'all'), ('Everything', 'all'), ('radio', 'radio'), ('', 1), ('3', 3), ('Two', 2), ('to', 2), ('couple', 2), ('twenty', 20), ('0', 1)])
@@ -546,7 +546,7 @@ async def test_skip_a_playlist_or_everything(room):
     assert "isn't from a playlist" in await say(room, "Don'Ju, skip the playlist")
     assert room.queue() == ['a', 'b', 'c', 'd'] and not room.guild.voice_client.stopped
     room.music.players[9].current.data['group'] = 'g'
-    assert 'Skipped 3 songs' in await say(room, "Don'Ju, skip the playlist")
+    assert 'skipped 3 songs' in await say(room, "Don'Ju, skip the playlist")
     assert room.queue() == ['a', 'd'] and room.guild.voice_client.stopped == 1
     assert 'queue is empty' in await say(room, "Don'Ju, skip all")
     assert room.queue() == [] and room.guild.voice_client.stopped == 2
@@ -703,8 +703,8 @@ def other(room):
                            voice=SimpleNamespace(channel=room.user.voice.channel))
 
 async def test_each_command_has_one_card(room):
-    for said, shown in (("skip", 'Skipped'), ("pause", 'Paused'), ("resume", 'Playing again'), ("volume 80", 'Volume 80%'),
-                        ("shuffle", 'Shuffled'), ("repeat", 'Repeating this song'), ("stop", 'Stopped'), ("undo", 'Brought back')):
+    for said, shown in (("skip", 'Me skipped a song'), ("pause", 'Me paused the music'), ("resume", 'Me resumed the music'), ("volume 80", 'Me set the volume to 80%'),
+                        ("shuffle", 'Me shuffled the queue'), ("repeat", 'Me put this song on repeat'), ("stop", 'Me stopped the music'), ("undo", 'Me brought back 5 songs')):
         room.channel.messages.clear()
         room.player.card = None
         interaction = voice.VoiceInteraction(room.bot, room.guild, room.channel, room.user, said)
@@ -1066,7 +1066,7 @@ async def test_buttons(room):
             assert room.player.note and '<@1>' in room.player.note[0], name
         if name == 'more':
             assert 'Tuning the radio' in tuning[0][0]  # finding songs takes a few seconds
-            assert 'More like Song now' in room.player.note[0] and room.player.note[0].endswith('<@1> • 5 new songs up next')
+            assert 'More like Song now' in room.player.note[0] and room.player.note[0].endswith('More like Song now - KBong • 5 new songs up next')
         if name == 'less':
             assert 'Less like Song now' in room.player.note[0]
     assert not room.music.prefs(9).on

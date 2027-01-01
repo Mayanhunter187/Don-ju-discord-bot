@@ -128,7 +128,7 @@ async def test_ending_it_and_undo(on, said):
 async def test_stopping_the_radio_leaves_a_requested_song_on(on):
     on.player.current.data = song('wish')
     stopped = on.guild.voice_client.stopped
-    assert 'Stopped the radio' not in (said := await say(on, "Don'Ju, stop the radio")) and 'Skipped' in said
+    assert 'stopped the radio' not in (said := await say(on, "Don'Ju, stop the radio")) and 'skipped' in said
     assert on.guild.voice_client.stopped == stopped and not on.queue() and on.player.radio is None
 
 async def test_an_early_skip_counts_and_a_late_one_does_not(on):
@@ -146,7 +146,7 @@ async def test_an_early_skip_counts_and_a_late_one_does_not(on):
 async def test_less_of_an_artist(on):
     said = await say(on, "Don'Ju, less sub lime")
     await settle()
-    assert 'Less Sublime' in said and len(on.queue()) == LOW + BATCH  # the one swapped, and the next five
+    assert 'less Sublime' in said and len(on.queue()) == LOW + BATCH  # the one swapped, and the next five
     assert not any(entry['channel'] == 'Sublime' for entry in [*on.player.queue._queue, *on.player.radio.pool])
     on.player.radio = None
     assert "no radio on" in await say(on, "Don'Ju, less Sublime")
@@ -157,7 +157,7 @@ async def test_more_of_an_artist(on):
         return types.SimpleNamespace(recipe={'artists': ['KBong'], 'seeds': ['k0']}, name='KBong', songs=[tune(f'k{i}', 'KBong') for i in range(6)])
 
     on.music.find_radio = find_radio
-    assert 'More KBong' in await say(on, "Don'Ju, play more KBong")
+    assert 'more KBong' in await say(on, "Don'Ju, play more KBong")
     await settle()
     assert on.queue() == ['k0', 'k1', 'k2', 'k3', 'k4']
 
@@ -169,7 +169,7 @@ def test_like_whom():
 async def test_saving_and_playing_a_playlist(on, monkeypatch):
     on.player.history = [dict(tune('old', 'A'), group=on.player.radio.group), tune('else', 'B')]
     said = await say(on, "Don'Ju, save this as Road Trip")
-    assert 'Saved Road Trip' in said
+    assert 'saved the playlist Road Trip' in said
     [saved] = on.music.song_store.objects['playlists-9.json'].values()
     assert ids(saved['songs']) == ['old', on.player.current.data['id'], *on.queue()] and saved['by'] == ME
     assert set(saved['songs'][0]) <= {'id', 'title', 'webpage_url', 'duration', 'channel'}
@@ -225,7 +225,7 @@ async def test_making_a_playlist(on):
         return types.SimpleNamespace(recipe={'genre': 'Reggae'}, name='Reggae', songs=[tune(f'r{i}', f'R{i}') for i in range(40)])
 
     on.music.find_radio = find_radio
-    assert 'Made Reggae' in await say(on, "Don'Ju, make a playlist of reggae")
+    assert 'made the playlist Reggae' in await say(on, "Don'Ju, make a playlist of reggae")
     assert len(on.music.song_store.objects['playlists-9.json']['reggae']['songs']) == playlists.MADE_SONGS
 
     async def cached_info(video_id):
@@ -234,7 +234,7 @@ async def test_making_a_playlist(on):
     on.music.cached_info = cached_info
     on.music.tastes.clear()
     on.music.stats = types.SimpleNamespace(saved={'songs': {'a': 3, 'b': 9, 'c': 1}}, songs=playlists.Counter(d=5), other_songs=playlists.Counter(gone=20, e=2, a=4))
-    assert 'Made Most played' in await say(on, "Don'Ju, make a playlist of what we play most")
+    assert 'made the playlist Most played' in await say(on, "Don'Ju, make a playlist of what we play most")
     assert ids(on.music.song_store.objects['playlists-9.json']['mostplayed']['songs']) == ['b', 'a', 'd', 'e', 'c']
 
 @pytest.mark.parametrize('what, most', [('what we play most', True), ('our favorites', True), ('our most played songs', True), ('the top songs', True), ('what we listen to the most', True),
@@ -345,7 +345,7 @@ async def test_less_like_this_skips_it_and_puts_similar_songs_off(on, monkeypatc
     on.player.queue._queue.extend(dict(tune(name, artist), group=on.player.radio.group) for name, artist in (('sim2', 'B'), ('kb2', 'KBong'), ('fine', 'C')))
     mix_of(monkeypatch, tune('sim1', 'A'), tune('sim2', 'B'), tune('sf', 'Stick Figure'))
     text = await say(on, f"Don'Ju, {said}")
-    assert 'Less like Lit - KBong' in text and 'Skipped it' in text and 'new song' in text
+    assert 'less like Lit - KBong' in text and 'Skipped it' in text and 'new song' in text
     assert on.guild.voice_client.stopped and on.player.dropped[0]['id'] == 'bad'
     assert 'bad' in on.music.taste(9).never and on.player.radio.bias == {'KBong': -1}
     waiting = on.queue()
@@ -357,7 +357,7 @@ async def test_less_like_this_keeps_the_artist_the_radio_is_about(on, monkeypatc
     mix_of(monkeypatch)
     assert 'Songs like it come later' in await say(on, "Don'Ju, less like this")
     assert not on.player.radio.bias
-    assert 'Less Stick Figure' in await say(on, "Don'Ju, less of this artist")
+    assert 'less Stick Figure' in await say(on, "Don'Ju, less of this artist")
     assert on.player.radio.bias == {'Stick Figure': -1}
 
 async def test_more_like_this_goes_by_the_song(on, monkeypatch):
@@ -366,7 +366,7 @@ async def test_more_like_this_goes_by_the_song(on, monkeypatch):
     mix_of(monkeypatch, *(tune(f'm{i}', f'M{i}') for i in range(8)))
     group = on.player.radio.group
     text = await say(on, "Don'Ju, more like this")
-    assert 'More like Lit - KBong' in text and '5 new songs up next' in text
+    assert 'more like Lit - KBong' in text and '5 new songs up next' in text
     assert on.queue() == ['m0', 'm1', 'm2', 'm3', 'm4'] and on.player.radio.group == group  # the same radio
     assert on.player.radio.bias == {'Pepper': 1} and 'good' in on.player.radio.good
 
@@ -379,7 +379,7 @@ async def test_more_like_this_uses_the_artist_when_youtube_has_no_mix(on, monkey
         return types.SimpleNamespace(recipe={'artists': ['KBong'], 'seeds': ['k0']}, name='KBong', songs=[tune(f'k{i}', 'KBong') for i in range(6)])
 
     on.music.find_radio = find_radio
-    assert 'More KBong' in await say(on, "Don'Ju, more like this")
+    assert 'more KBong' in await say(on, "Don'Ju, more like this")
     assert on.queue()[0] == 'k0' and on.player.radio.bias == {'KBong': 1}
     on.player.current = None
     for said in ("more like this", "less like this"):
@@ -637,7 +637,7 @@ async def test_keep_playing_songs_like_this_starts_a_radio(on, monkeypatch):
     [keep] = on.music.player_card(on.player)[1][1]
     assert keep.label == 'Keep playing songs like this'
     await keep.callback(press_of(on)[0])
-    assert on.player.radio and on.queue()[:2] == ['m0', 'm1'] and 'More songs like this by <@1>' in on.player.note[0]
+    assert on.player.radio and on.queue()[:2] == ['m0', 'm1'] and on.player.note[0].startswith('**<@1>**') and 'More songs like this' in on.player.note[0]
     assert '**Radio:** songs like' in on.music.player_card(on.player)[0].description
 
 async def test_a_radio_started_by_voice_is_on_the_card(on, monkeypatch):
@@ -676,7 +676,7 @@ async def test_a_vibe_swaps_the_songs_and_stays(on, monkeypatch):
     await settle()
     assert looked == ['chill Reggae'] and on.player.radio.recipe == {'genre': 'Reggae', 'vibe': 'chill'}
     assert on.queue()[0] == 'wish' and len(on.queue()) == 6 and all(name[0] == 'c' for name in on.queue()[1:])
-    assert 'Mood: chill by <@1>' in on.player.note[0] and '5 new songs' in on.player.note[0]
+    assert on.player.note[0].startswith('**<@1>**') and 'Mood: chill' in on.player.note[0] and '5 new songs' in on.player.note[0]
     assert all(entry['id'][0] == 'c' for entry in on.player.radio.pool)  # the next ones too
     await on.music.find_more(on.player.radio)
     assert looked == ['chill Reggae'] * 2
@@ -686,7 +686,7 @@ async def test_a_vibe_swaps_the_songs_and_stays(on, monkeypatch):
         return [tune(f'n{i}', f'N{i}') for i in range(20)]
 
     on.music.genre_songs = genre_songs
-    assert 'Mood: normal' in await say(on, "Don'Ju, back to normal")
+    assert 'set the mood to normal' in await say(on, "Don'Ju, back to normal")
     assert 'vibe' not in on.player.radio.recipe and on.queue()[1][0] == 'n'
 
 async def test_a_vibe_without_songs_changes_nothing(on, monkeypatch):

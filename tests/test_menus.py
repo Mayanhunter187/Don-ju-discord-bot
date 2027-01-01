@@ -30,7 +30,7 @@ async def test_playing_and_removing_from_the_queue_menu(on):  # noqa: F811
     interaction, _ = press_of(on)
     await choose(menu, 1, interaction, 1, 2)
     assert on.queue()[0] == 'twice' and 'b' not in on.queue() and on.queue().count('twice') == 1
-    assert 'Removed 2 songs by <@1>' in on.player.note[0] and [song['id'] for song in on.player.dropped] == ['b', 'twice']
+    assert on.player.note[0].startswith('**<@1>**') and 'Removed 2 songs' in on.player.note[0] and [song['id'] for song in on.player.dropped] == ['b', 'twice']
     interaction, sent = press_of(on)
     await choose(menu, 1, interaction, 1)  # an old menu, and that one is gone
     assert "isn't in the queue anymore" in sent[0]

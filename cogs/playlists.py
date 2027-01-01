@@ -16,7 +16,7 @@ from discord import app_commands
 from discord.ext import commands
 
 import playlistmenu
-from cogs.music import PLAYLIST_MAX_SONGS, by, link, shorten, song_name
+from cogs.music import PLAYLIST_MAX_SONGS, link, shorten, song_name, who
 from radio import Radio, keep, plain
 from playlistmenu import STORE_DOWN
 from style import card, err, icon, meta, reply
@@ -294,10 +294,10 @@ class Playlists(commands.Cog):
         shown = discord.utils.escape_markdown(name)
         more = len(songs) - SHOWN
         await reply(interaction, card(
-            'playlist', f"{'Made' if made else 'Saved'} {shown}",
+            'playlist', who(interaction, f"{'Made' if made else 'Saved'} {shown}", f"{'made' if made else 'saved'} the playlist {shown}"),
             *[f"• {link(song_name(song), song.get('webpage_url'))}" for song in songs[:SHOWN]],
             more > 0 and f"-# and {more} more",
-            f"Say **\"Don'Ju, play the playlist {shown}\"** or use `/playlist`.", meta(by(interaction, "Made" if made else "Saved"))))
+            f"Say **\"Don'Ju, play the playlist {shown}\"** or use `/playlist`."))
 
     @app_commands.command(name="makeplaylist", description="Makes a new playlist about something and saves it")
     @app_commands.describe(about="A genre, artists or a song, or \"what we play most\"", name="What to call it")

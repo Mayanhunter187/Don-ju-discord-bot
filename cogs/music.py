@@ -366,11 +366,9 @@ def brief(interaction):
     """For small notices: the player card shows it too, so they go away. Voice control does that itself."""
     return {} if getattr(interaction, 'by_voice', False) or getattr(interaction, 'by_button', False) else {'delete_after': NOTE_SECONDS}
 
-def by(interaction, did):
-    """Who did it. The voice card and the player card say that themselves."""
-    if getattr(interaction, 'by_voice', False) or getattr(interaction, 'by_button', False):
-        return None
-    return f"{did} by {interaction.user.mention}"
+def who(interaction, button, did):
+    """A heading that starts with who did it: "Kaiser skipped 2 songs". button: for a press, where the player card adds the name."""
+    return button if getattr(interaction, 'by_button', False) else f"{escape(shorten(interaction.user.display_name, 32))} {did}"
 
 def left(player):
     size = player.queue.qsize()
@@ -1906,7 +1904,7 @@ class Music(commands.Cog):
             return await interaction.edit_original_response(content=err(f"I couldn't find enough songs for **{name}**, so the radio stays as it was."))
         radio.recipe = recipe
         radio.start_fresh(songs)
-        await self.steered(interaction, f"Mood: {name.lower()}", None, self.retune(player, songs, fresh=True))
+        await self.steered(interaction, f"Mood: {name.lower()}", None, self.retune(player, songs, fresh=True), f"set the mood to {name.lower()}")
 
     async def more_songs(self, radio):
         """New songs for a radio, from the ones people listened to and what it's about."""
@@ -2098,12 +2096,12 @@ class Music(commands.Cog):
             log.info(f"Could not find songs like one: {e!r}")
             return []
 
-    async def steered(self, interaction, title, text, swapped):
+    async def steered(self, interaction, title, text, swapped, did=None):
         """Say what changed on the radio. A button's goes on the player card."""
         news = f"{swapped} new song{'s' if swapped != 1 else ''} up next" if swapped else None
         if getattr(interaction, 'by_button', False):
             interaction.detail = news
-        await announce(interaction, card('radio', escape(title), text, meta(news, by(interaction, "Asked"))))
+        await announce(interaction, card('radio', who(interaction, escape(title), did or f"asked for {escape(title[0].lower() + title[1:])}"), text, meta(news)))
         with contextlib.suppress(discord.HTTPException):
             await interaction.delete_original_response()
 
@@ -2363,8 +2361,9 @@ class Music(commands.Cog):
             player.end_song()
         self.changed(player)
 
-        embed = card('skip', f"Skipped {len(skipped)} songs" if len(skipped) > 1 else "Skipped" if skipped else "Stopped the radio", *song_links(skipped),
-                     meta(by(interaction, "Skipped"), left(player), len(skipped) > 1 and "`/undo` brings them back"),
+        did = f"skipped {len(skipped)} songs" if len(skipped) > 1 else "skipped a song" if skipped else "stopped the radio"
+        embed = card('skip', who(interaction, did.capitalize() if len(skipped) != 1 else "Skipped", did), *song_links(skipped),
+                     meta(left(player), len(skipped) > 1 and "`/undo` brings them back"),
                      thumbnail=current.thumbnail if current else None)
         await reply(interaction, embed)
 
@@ -2387,8 +2386,9 @@ class Music(commands.Cog):
         self.drop(player, songs)
         player.dropped, player.dropped_radio = songs, None
         self.changed(player)
-        await reply(interaction, card(kind, f"{did} {len(songs)} songs" if len(songs) > 1 else f"{did} from the queue", *song_links(songs),
-                                      meta(by(interaction, did), left(player), "`/undo` brings them back" if len(songs) > 1 else None)))
+        heading = f"{did} {len(songs)} songs" if len(songs) > 1 else f"{did} a song from the queue"
+        await reply(interaction, card(kind, who(interaction, heading, heading[0].lower() + heading[1:]), *song_links(songs),
+                                      meta(left(player), "`/undo` brings them back" if len(songs) > 1 else None)))
 
     def waiting(self, guild_id):
         """What the queue menu offers: (title, key) of everything /jump takes, and (title, song) of each song."""
@@ -2437,8 +2437,8 @@ class Music(commands.Cog):
             player.end_song()
         self.changed(player)
 
-        embed = card('remove', "Removed from the queue", f"**{decorate(title)}**",
-                     meta(by(interaction, "Removed"), left(player), skip and "Its current song was skipped too"))
+        embed = card('remove', who(interaction, "Removed from the queue", "took this out of the queue"), f"**{decorate(title)}**",
+                     meta(left(player), skip and "Its current song was skipped too"))
         await reply(interaction, embed)
 
     @remove.autocomplete('item')
@@ -2467,7 +2467,7 @@ class Music(commands.Cog):
         player.end_song()
         self.changed(player)
 
-        embed = card('stop', "Stopped", "The queue is cleared. `/undo` brings it back.", meta(by(interaction, "Stopped")))
+        embed = card('stop', who(interaction, "Stopped", "stopped the music"), "The queue is cleared. `/undo` brings it back.")
         await reply(interaction, embed)
 
     @app_commands.command(name="leave", description="Sends me out of the voice channel")
@@ -2484,8 +2484,8 @@ class Music(commands.Cog):
         player = self.players.get(guild.id)
         waiting = player and (player.current or player.loading or not player.queue.empty())
         # First, as leaving can take longer than Discord waits for an answer
-        await reply(interaction, card('stop', f"Left {escape(vc.channel.name)}", waiting and "Next time I'm here, `/undo` brings the queue back.",
-                                      meta(by(interaction, "Asked"))))
+        await reply(interaction, card('stop', who(interaction, "Left", f"sent me out of {escape(vc.channel.name)}"),
+                                      waiting and "Next time I'm here, `/undo` brings the queue back."))
         await self.cleanup(guild, "I left the voice channel.")
 
     @app_commands.command(name="pause", description="Pauses the song")
@@ -2498,7 +2498,7 @@ class Music(commands.Cog):
         player.pause()
         self.changed(player)
         await reply(interaction, card(
-            'pause', "Paused", meta(by(interaction, "Paused"), f"At {fmt_duration(player.position())}")), **brief(interaction))
+            'pause', who(interaction, "Paused", "paused the music"), meta(f"At {fmt_duration(player.position())}")), **brief(interaction))
 
     @app_commands.command(name="resume", description="Carries on with a paused song")
     async def resume(self, interaction: discord.Interaction):
@@ -2513,7 +2513,7 @@ class Music(commands.Cog):
         else:
             player.resume()
             self.changed(player)
-        await reply(interaction, card('play', "Playing again", meta(by(interaction, "Resumed"))), **brief(interaction))
+        await reply(interaction, card('play', who(interaction, "Playing again", "resumed the music")), **brief(interaction))
 
     async def toggle_pause(self, interaction):
         player = self.players.get(interaction.guild.id)
@@ -2535,7 +2535,7 @@ class Music(commands.Cog):
             player.put_front([song, *player.make_way()])
         self.changed(player)
         await reply(interaction, card(
-            'back', "Going back", *song_links([song]), meta(by(interaction, "Asked")), thumbnail=song.get('thumbnail')))
+            'back', who(interaction, "Going back", "went back a song"), *song_links([song]), thumbnail=song.get('thumbnail')))
 
     async def move_to(self, player, seconds):
         """Start the playing song again from somewhere else."""
@@ -2554,7 +2554,7 @@ class Music(commands.Cog):
         self.people.feel(interaction.user.id, title, REPLAYED)
         await self.move_to(player, 0)
         await reply(interaction, card(
-            'resume', "From the start", *song_links([title]), meta(by(interaction, "Restarted"))))
+            'resume', who(interaction, "From the start", "started the song over"), *song_links([title])))
 
     @app_commands.command(name="seek", description="Moves to another part of the song")
     @app_commands.describe(to="A time like 1:30, or +30 or -30 to move that many seconds")
@@ -2572,7 +2572,7 @@ class Music(commands.Cog):
                 err(f"The song is only {fmt_duration(player.current.duration)} long."), ephemeral=True)
         await self.move_to(player, seconds)
         await reply(interaction, card(
-            'play', f"Moved to {fmt_duration(seconds)}", meta(by(interaction, "Moved"))), **brief(interaction))
+            'play', who(interaction, f"Moved to {fmt_duration(seconds)}", f"went to {fmt_duration(seconds)}")), **brief(interaction))
 
     @app_commands.command(name="jump", description="Plays something from the queue now, and keeps the rest")
     @app_commands.describe(item="What to play: pick from the list, or type its number on the card")
@@ -2586,7 +2586,7 @@ class Music(commands.Cog):
         player.put_front([*songs, *player.make_way()])
         self.changed(player)
         await reply(interaction, card(
-            'skip', "Jumped ahead", *title, meta(by(interaction, "Asked"), left(player))))
+            'skip', who(interaction, "Jumped ahead", "jumped ahead"), *title, meta(left(player))))
 
     @jump.autocomplete('item')
     async def jump_choices(self, interaction: discord.Interaction, current: str):
@@ -2606,7 +2606,7 @@ class Music(commands.Cog):
         player.queue._queue.extend(song for item in items for song in item)
         self.changed(player)
         await reply(interaction, card(
-            'shuffle', "Shuffled the queue", meta(by(interaction, "Shuffled"), f"{player.queue.qsize()} songs")), **brief(interaction))
+            'shuffle', who(interaction, "Shuffled the queue", "shuffled the queue"), meta(f"{player.queue.qsize()} songs")), **brief(interaction))
 
     @app_commands.command(name="repeat", description="Repeats the song or the whole queue")
     async def repeat(self, interaction: discord.Interaction, what: Literal['song', 'queue', 'off'] = 'song'):
@@ -2617,8 +2617,9 @@ class Music(commands.Cog):
             what = {'off': 'song', 'song': 'queue', 'queue': 'off'}[player.repeat]
         player.repeat = what
         self.changed(player)
-        heading = {'song': "Repeating this song", 'queue': "Repeating the queue", 'off': "Repeat is off"}[what]
-        await reply(interaction, card('repeat', heading, meta(by(interaction, "Set"))), **brief(interaction))
+        heading, did = {'song': ("Repeating this song", "put this song on repeat"), 'queue': ("Repeating the queue", "put the queue on repeat"),
+                        'off': ("Repeat is off", "turned repeat off")}[what]
+        await reply(interaction, card('repeat', who(interaction, heading, did)), **brief(interaction))
 
     @app_commands.command(name="volume", description="Sets how loud the music is")
     @app_commands.describe(level="0 to 200. 100 is normal.")
@@ -2635,7 +2636,7 @@ class Music(commands.Cog):
         player.set_volume(level)
         self.changed(player)
         await reply(interaction, card(
-            'louder' if level >= before else 'quieter', f"Volume {level}%", meta(by(interaction, "Set"))), **brief(interaction))
+            'louder' if level >= before else 'quieter', who(interaction, f"Volume {level}%", f"set the volume to {level}%")), **brief(interaction))
 
     @app_commands.command(name="clear", description="Empties the queue, but lets the song finish")
     async def clear(self, interaction: discord.Interaction):
@@ -2648,8 +2649,7 @@ class Music(commands.Cog):
         player.end_radio()
         self.changed(player)
         await reply(interaction, card(
-            'remove', "Cleared the queue", f"{len(songs)} song{'s' if len(songs) != 1 else ''} removed. `/undo` brings them back." if songs else "The radio is off. `/undo` brings it back.",
-            meta(by(interaction, "Cleared"))))
+            'remove', who(interaction, "Cleared the queue", "cleared the queue"), f"{len(songs)} song{'s' if len(songs) != 1 else ''} removed. `/undo` brings them back." if songs else "The radio is off. `/undo` brings it back."))
 
     @app_commands.command(name="undo", description="Brings back what was last skipped, stopped, cleared or removed")
     async def undo(self, interaction: discord.Interaction):
@@ -2670,8 +2670,9 @@ class Music(commands.Cog):
         player.put_front(songs)
         self.changed(player)
         await reply(interaction, card(
-            'undo', f"Brought back {len(songs)} songs" if len(songs) > 1 else "Brought back" if songs else "The radio is back", *song_links(songs),
-            meta(by(interaction, "Undone"), "Next in the queue" if player.current else None)))
+            'undo', who(interaction, f"Brought back {len(songs)} songs" if len(songs) > 1 else "Brought back" if songs else "The radio is back",
+                        f"brought back {f'{len(songs)} songs' if len(songs) > 1 else 'a song' if songs else 'the radio'}"), *song_links(songs),
+            meta("Next in the queue" if player.current else None)))
 
     def queue_card(self, player, lines=None):
         """The playing song and the ones after it. The player card adds lines under the playing song, and lists what's in a radio or playlist."""
