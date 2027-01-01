@@ -9,15 +9,15 @@ from tests.fakes import text_of
 class Store:
     def __init__(self, objects=None):
         self.objects = objects or {}
-        self.up = True
+        self.up = self.writes = True
 
     async def read_json(self, key):
-        return (True, self.objects.get(key)) if self.up else (False, None)
+        return (True, json.loads(json.dumps(self.objects.get(key)))) if self.up else (False, None)
 
     async def write_json(self, key, data):
-        if self.up:
+        if self.up and self.writes:
             self.objects[key] = json.loads(json.dumps(data))
-        return self.up
+        return self.up and self.writes
 
     async def read_all_json(self, prefix):
         return dict(self.objects) if self.up else {}

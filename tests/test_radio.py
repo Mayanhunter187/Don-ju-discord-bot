@@ -513,8 +513,8 @@ async def test_the_card_says_which_radio_is_on(on):
     on.player.radio.bias = {'Sublime': -1, 'KBong': 1}
     embed, rows = on.music.player_card(on.player)
     assert embed.description.endswith('\n---\n📻 **Radio:** Stick Figure  •  Less Sublime  •  More KBong')
-    assert names(rows) == ['back', 'pause', 'skip', 'stop', 'more', 'less', 'mood', 'radio', 'endradio', 'queue', 'playlists', 'options']
-    assert panel(embed, *rows).to_components() and [button.label for button in rows[1]] == ['More like this', 'Less like this', 'Change mood', 'Change radio', 'Stop radio']
+    assert names(rows) == ['back', 'pause', 'skip', 'stop', 'more', 'less', 'mood', 'radio', 'queue', 'playlists', 'options', 'endradio']
+    assert panel(embed, *rows).to_components() and [button.label for button in rows[1]] == ['More like this', 'Less like this', 'Change mood', 'Change radio']
     on.player.radio = Radio({'song': 's', 'vibe': 'chill'}, '📻 Pearl Jam - Black (Official Audio)')
     assert on.music.player_card(on.player)[0].description.endswith('📻 **Radio:** songs like Pearl Jam - Black  •  🌊 Chill')
     on.player.radio = None

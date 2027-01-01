@@ -4,6 +4,7 @@ import pytest
 
 import playercard
 from cogs.music import PLAYLIST_MAX_SONGS
+from style import panel
 from tests.test_radio import ids, on, tune  # noqa: F401 (on is a fixture)
 from tests.test_voice import ME, room, say  # noqa: F401 (room is a fixture)
 
@@ -142,6 +143,7 @@ async def test_adding_by_voice(trip):
     assert len(kept(trip)) == 21
     assert 'in it already' in await say(trip, "Don'Ju, add this song to the road trip playlist")
     assert "don't know a playlist called **gym**" in await say(trip, "Don'Ju, add this to gym")
+    assert 'Say which playlist' in await say(trip, "Don'Ju, add this to the playlist")
     full = trip.music.song_store.objects['playlists-9.json']['roadtrip']
     full['songs'] = [tune(f'f{i}', 'F') for i in range(PLAYLIST_MAX_SONGS)]
     assert "It's full" in await say(trip, "Don'Ju, add this to road trip")
@@ -208,6 +210,12 @@ async def test_saving_and_making_from_the_menu(trip):
     await me.press('Make a new one')
     await me.fill('reggae', '')
     assert len(kept(trip, 'reggae')) == 25 and 'Made it' in me.embed.description
+    for name, told in (('', None), ('REGGAE', 'already have a playlist called **Reggae**')):
+        await me.press('All playlists')
+        await me.press('Make a new one')
+        await me.fill('reggae', name)
+        assert 'Reggae 2' in me.embed.description if not told else told in me.told[-1]
+    assert set(await trip.bot.get_cog('Playlists').load(9)) == {'roadtrip', 'tonight', 'reggae', 'reggae2'}
 
 
 async def test_when_it_is_gone_or_the_store_is_down(trip):
@@ -239,3 +247,83 @@ async def test_the_button_on_the_card_opens_it(trip):
     me = Someone(trip)
     await playercard.Control('playlists').callback(me.interaction())
     assert "Your server's playlists" in me.embed.description
+
+
+async def test_only_what_was_shown_is_deleted(trip):
+    kai = await Someone(trip, KAI).open()
+    await kai.pick('roadtrip')
+    me = await Someone(trip).open()
+    await me.pick('roadtrip')
+    await me.press('Add this song')
+    await kai.press('Delete')
+    assert 'It has 21 songs' in kai.embed.description  # not the 20 it had when Kai opened it
+    trip.player.current.data = tune('later', 'L')
+    await me.press('Add this song')
+    await kai.press('Delete it')
+    assert 'I kept it' in kai.told[-1] and len(kept(trip)) == 22
+    await kai.press('Keep it')
+    await kai.press('Delete')
+    await kai.press('Delete it')
+    assert not await trip.bot.get_cog('Playlists').load(9)
+
+
+async def test_a_failed_write_changes_nothing(trip):
+    kai = await Someone(trip, KAI).open()
+    await kai.pick('roadtrip')
+    trip.music.song_store.writes = False
+    await kai.press('Add this song')
+    assert "can't reach" in kai.told[-1]
+    await kai.press('Delete')
+    await kai.press('Delete it')
+    assert "can't reach" in kai.told[-1]
+    trip.music.song_store.writes = True
+    assert len(kept(trip)) == len((await trip.bot.get_cog('Playlists').load(9, fresh=False))['roadtrip']['songs']) == 20
+
+
+async def test_adding_by_voice_when_it_cannot(trip):
+    library = trip.bot.get_cog('Playlists')
+    await library.save_as(Someone(trip).interaction(), 'Party playlist', [tune('p', 'P')])
+    assert 'Added to Party playlist' in await say(trip, "Don'Ju, add this to the party playlist")
+    trip.player.current.data['is_live'] = True
+    assert 'live stream' in await say(trip, "Don'Ju, add this to road trip")
+    library.seen.clear()
+    trip.music.song_store.up = False
+    assert "can't reach" in await say(trip, "Don'Ju, add this to road trip")
+
+
+async def test_names_that_do_not_fit_a_menu(trip):
+    with pytest.raises(ValueError, match='too long'):
+        await trip.bot.get_cog('Playlists').save_as(Someone(trip).interaction(), '\u0130' * 60, [tune('a', 'A')])
+
+
+async def test_the_queue_button_switches_the_card(trip):
+    player = trip.player
+    shown = []
+
+    async def show_card():
+        shown.append(trip.music.player_card(player))
+
+    player.show_card = show_card
+    trip.player.add([tune('asked', 'Someone', 'Wanted')])
+    for i in range(12):
+        player.queue.put_nowait(tune(f'r{i}', f'R{i}') | {'group': player.radio.group, 'group_name': player.radio.name})
+    await playercard.Control('queue').callback(Someone(trip).interaction())
+    embed, rows = shown[-1]
+    text = embed.description
+    assert player.show_queue and '### ' in text and 'Queue' in text and '0:05 / 3:20' in text
+    assert '`1.` ' in text and 'Wanted' in text and '`11.` ' in text and 'and 3 more in it' in text  # the radio's songs are listed too
+    assert [button.label for button in rows[0]] == ['Back to now playing', 'Pause', 'Skip', 'Shuffle']
+    assert panel(embed, *rows).to_components()
+    player.say('Shuffled by someone')
+    assert 'Shuffled by someone' in trip.music.player_card(player)[0].description
+    await playercard.Control('nowplaying').callback(Someone(trip).interaction())
+    assert not player.show_queue and 'Now playing' in shown[-1][0].description
+
+
+async def test_a_long_queue_fits_on_the_card(trip):
+    trip.player.queue._queue.clear()
+    trip.player.show_queue = True
+    for i in range(100):
+        trip.player.queue.put_nowait(tune(f'{i:011}', 'A', '*' * 200) | {'webpage_url': f'https://www.youtube.com/watch?v={i:011}', 'group': f'g{i // 12}', 'group_name': '*' * 80})
+    embed, _ = trip.music.player_card(trip.player)
+    assert len(embed.description) <= 3900 and 'more song' in embed.description and 'left' in embed.description

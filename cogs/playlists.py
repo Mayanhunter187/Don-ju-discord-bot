@@ -28,6 +28,7 @@ MADE_SONGS = 25
 MADE_MIN = 5
 SAVED_MAX = 50  # per server
 NAME_MAX = 60
+KEY_MAX = 100  # what Discord allows in a menu. Some letters become two in small ones.
 SHOWN = 5
 LISTED = 25  # a card has room for about 30 of the longest names
 FRESH_SECONDS = 30  # how old a list may be when only looking a name up
@@ -42,10 +43,12 @@ GONE = "There's no playlist called that anymore. `/playlists` shows them."
 
 
 def clean(name):
-    """A playlist's name without markdown, as it's shown in many places. ValueError if nothing is left."""
+    """A playlist's name without markdown, as it's shown in many places. ValueError says what's wrong with it."""
     name = shorten(' '.join(re.sub(r"[\[\]()<>*_`~|\\]", '', name).split()), NAME_MAX)
     if not plain(name):
         raise ValueError("Give it a name with letters or numbers in it.")
+    if len(plain(name)) > KEY_MAX:
+        raise ValueError("That name is too long.")
     return name
 
 
@@ -140,8 +143,19 @@ class Playlists(commands.Cog):
             await self.write(interaction.guild.id, lists)
         return result
 
-    async def delete(self, interaction, key):
-        return await self.change(interaction, key, lambda lists, saved: lists.pop(key)['name'])
+    async def delete(self, interaction, key, shown=None):
+        """shown: the playlist they saw when they said yes. Another one by that name, or with other songs, stays."""
+        def edit(lists, saved):
+            if shown and saved != shown:
+                raise ValueError("It was changed just now, so I kept it. Open it again to see what's in it.")
+            return lists.pop(key)['name']
+        return await self.change(interaction, key, edit)
+
+    async def free_name(self, guild_id, name):
+        """This name, with a number if there's one called that already."""
+        lists = await self.load(guild_id)
+        name = clean(name)
+        return next(new for new in (name, *(f"{name[:NAME_MAX - 4]} {n}" for n in range(2, SAVED_MAX + 3))) if plain(new) not in lists)
 
     async def rename(self, interaction, key, name):
         name = clean(name)
@@ -169,6 +183,8 @@ class Playlists(commands.Cog):
         player = self.music.players.get(interaction.guild.id)
         if not player or not player.current or not player.current.data.get('id'):
             raise ValueError("Nothing is playing, so there's no song to add.")
+        if player.current.data.get('is_live'):
+            raise ValueError("That's a live stream, so it can't be kept.")
         song = keep(player.current.data)
 
         def edit(lists, saved):
@@ -183,9 +199,18 @@ class Playlists(commands.Cog):
     async def add_by_name(self, interaction, name):
         """"Add this to road trip", by voice."""
         await interaction.response.defer()
-        saved = await self.find(interaction.guild.id, name) or await self.find(interaction.guild.id, re.sub(r"^(?:the|my|our)\W+", '', name, flags=re.IGNORECASE))
+        try:
+            await self.load(interaction.guild.id, fresh=False)
+        except StoreDown as e:
+            return await self.answer(interaction, self.why(e))
+        bare = re.sub(r"^(?:the|my|our|a)\b\W*", '', name, flags=re.IGNORECASE)
+        if not bare:
+            return await self.answer(interaction, "Say which playlist, like **add this to road trip**.")
+        saved = None
+        for way in (name, bare, f"{bare} playlist"):
+            saved = saved or await self.find(interaction.guild.id, way)
         if not saved:
-            return await self.answer(interaction, f"I don't know a playlist called **{discord.utils.escape_markdown(shorten(name, 60))}**. `/playlists` shows them.")
+            return await self.answer(interaction, f"I don't know a playlist called **{discord.utils.escape_markdown(shorten(bare, 60))}**. `/playlists` shows them.")
         try:
             song, size = await self.add_current(interaction, plain(saved['name']))
         except (ValueError, StoreDown) as e:

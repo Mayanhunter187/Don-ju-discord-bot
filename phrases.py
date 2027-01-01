@@ -104,7 +104,7 @@ RULES = [(name, re.compile(pattern, re.IGNORECASE)) for name, pattern in (
                      r"(?:(?:a|the|my)\W+)?(?:playlist\W+)?(?:(?:called|named)\W+)?(.+)"),
     ('repeat', r"(?:put|play|keep)\W+(?:this|that|it)(?:\W+(?:song|one|track))?\W+on\W+(?:repeat|loop)(?:\W+please)?"),
     ('addto', r"(?:add|save|put)\W+(?:this|that|it|the current)(?:\W+(?:song|one|track))?\W+(?:to|two|too|2|on|in|into)\W+"
-              r"(?!(?:the\W+)?(?:queue|cue|list|hold|pause|shuffle)\b)(?:(?:the\W+)?playlist\W+(?:(?:called|named)\W+)?)?(.+?)(?:\W+playlist)?(?:\W+please)?"),
+              r"(?!(?:(?:the|my|our)\W+)?(?:queue|cue|list|hold|pause|shuffle)\b)(?:(?:the\W+)?playlist\W+(?:(?:called|named)\W+)?)?(.+?)(?:\W+playlist)?(?:\W+please)?"),
     ('makeplaylist', r"(?:make|create|build)\W+(?:(?:me|us)\W+)?(?:(?:a|an|the|another|new)\W+)*playlist\W+(?:(?:of|with|from|for|by|like|based on|out of|about)\W+)*(.+)|"
                      r"(?:make|create|build)\W+(?:(?:me|us)\W+)?(?:(?:a|an|the|another|new)\W+)*(.+?)\W+playlist(?:\W+please)?"),
     ('playlist', r"(?:(?:play|start|put on|queue up|queue|add)\W+)?(?:(?:me|us)\W+)?(?:(?:a|the|my)\W+)?playlist\W+"

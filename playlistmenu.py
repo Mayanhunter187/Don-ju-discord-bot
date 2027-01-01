@@ -117,7 +117,7 @@ class Lists(Page):
     async def make(self, interaction, about, name):
         async def work():
             title, songs = await self.library.make_enough(interaction.guild.id, about)
-            saved = await self.library.save_as(interaction, name or title, songs, replace=False)
+            saved = await self.library.save_as(interaction, name or await self.library.free_name(interaction.guild.id, title), songs, replace=False)
             return await one(self.library, interaction, plain(saved), note=f"{icon('done')} Made it.")
         await self.turn(interaction, work, waiting="Making the playlist...")
 
@@ -181,7 +181,9 @@ class One(Page):
         await self.turn(interaction, work)
 
     async def ask_delete(self, interaction):
-        await self.go(interaction, Delete(self))
+        async def work():
+            return Delete(await self.again(interaction))  # as it is now
+        await self.turn(interaction, work)
 
     async def leave(self, interaction):
         await self.turn(interaction, lambda: everything(self.library, interaction))
@@ -224,7 +226,7 @@ class Delete(Page):
 
     async def delete(self, interaction):
         async def work():
-            name = await self.library.delete(interaction, self.page.key)
+            name = await self.library.delete(interaction, self.page.key, self.page.saved)
             return await everything(self.library, interaction, f"{icon('done')} Deleted **{escape(name)}**.")
         await self.turn(interaction, work)
 

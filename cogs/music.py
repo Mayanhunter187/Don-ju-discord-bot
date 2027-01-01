@@ -115,6 +115,8 @@ IDLE_CHECK_SECONDS = 15
 TICK_TRIES = 5  # failures in a row before the progress bar stands still
 HISTORY_SONGS = 20  # how far /back goes
 UP_NEXT_SHOWN = 15  # songs on the player card, and lines on the queue card
+GROUP_SHOWN = 10  # songs of one radio or playlist, when the player card shows the queue
+QUEUE_TEXT = 3600  # a card holds 3900 characters, and a heading and footer go with this
 NOTE_SECONDS = 60  # how long the player card says what someone just did
 NORMAL_VOLUME = .5  # what people see as 100%
 # Set by the bot when a song is queued, so a lookup must not overwrite them
@@ -651,6 +653,7 @@ class MusicPlayer:
         self.sink_task = None
         self.refresh_task = None
         self.note = None  # (what someone just did, when)
+        self.show_queue = False  # the card shows the whole queue, until the next song
 
         self.task = self.bot.loop.create_task(self.player_loop())
 
@@ -772,6 +775,7 @@ class MusicPlayer:
                 continue
 
             self.current = source
+            self.show_queue = False
             self.loading = None
             source.volume = self.volume
             self.cut, self.remember = False, True
@@ -1490,6 +1494,8 @@ class Music(commands.Cog):
         live = source.data.get('is_live')
         if live:
             bar = f"🔴 **LIVE**  •  on here since <t:{int(time.time() - player.position())}:R>"
+        if player.show_queue:
+            return self.queue_card(player, [bar, note]), rows
         waiting = player.queue._queue
         def asked(song):
             """Who asked for a song that goes before the radio's."""
@@ -2567,6 +2573,55 @@ class Music(commands.Cog):
             'undo', f"Brought back {len(songs)} songs" if len(songs) > 1 else "Brought back" if songs else "The radio is back", *song_links(songs),
             meta(by(interaction, "Undone"), "Next in the queue" if player.current else None)))
 
+    def queue_card(self, player, lines=None):
+        """The playing song and the ones after it. The player card adds lines under the playing song, and lists what's in a radio or playlist."""
+        current = player.current
+        upcoming = list(player.queue._queue)
+        fmt = ""
+        total_duration = 0
+        if current:
+            total_duration += max((current.duration or 0) - player.position(), 0)
+            title = link(song_name(current.data, 60), current.webpage_url)
+            fmt += f"{icon('play')} **{title}** • `{length_of(current.data)}`\n"
+            if current.data.get('group'):
+                fmt += f"-# From {decorate(current.data.get('group_name') or 'a playlist')}\n"
+            fmt += ''.join(f"{line}\n" for line in lines or () if line) + "\n"
+
+        if upcoming:
+            fmt += "**Up next**\n"
+        total_duration += sum(song.get('duration') or 0 for song in upcoming)
+        # The numbers count songs, as on the player card, so a playlist or radio has several
+        items = queue_items(upcoming)
+        shown = 0
+        for i, item in enumerate(items):
+            title = link(song_name(item[0], 60), item[0].get('webpage_url'))
+            number = f"{shown + 1}-{shown + len(item)}" if len(item) > 1 else f"{shown + 1}."
+            if item[0].get('group'):
+                length = fmt_duration(sum(song.get('duration') or 0 for song in item))
+                line = f"`{number}` **{decorate(item_title(item))}** • `{length}`\n"
+                if lines is not None and len(item) > 1:
+                    line += ''.join(f"`{n}.` {escape(song_name(song, 60))} • `{length_of(song)}`\n" for n, song in enumerate(item[:GROUP_SHOWN], shown + 1))
+                    line += f"-# and {len(item) - GROUP_SHOWN} more in it\n" if len(item) > GROUP_SHOWN else ''
+                else:
+                    line += f"-# Next: {title}\n"
+            else:
+                line = f"`{number}` {title} • `{length_of(item[0])}`\n"
+            if i == UP_NEXT_SHOWN or len(fmt) + len(line) > QUEUE_TEXT:  # Leave room for footer
+                more = len(upcoming) - shown
+                fmt += f"-# and {more} more song{'s' if more != 1 else ''}\n"
+                break
+            fmt += line
+            shown += len(item)
+
+        total_tracks = len(upcoming) + (1 if current else 0)
+        time_str = None
+        if total_duration > 0:
+            mins, secs = divmod(int(total_duration), 60)
+            time_str = f"{mins // 60}h {mins % 60}m" if mins >= 60 else f"{mins}m {secs}s"
+        return card('queue', "Queue", fmt,
+                    meta(f"{total_tracks} song{'s' if total_tracks != 1 else ''}", time_str and f"{time_str} left",
+                         player.radio and "The radio keeps adding more"))
+
     @app_commands.command(name="queue", description="Shows the queue")
     async def queue_info(self, interaction: discord.Interaction):
         """Show the playing song and the ones waiting after it."""
@@ -2581,46 +2636,7 @@ class Music(commands.Cog):
             empty_embed = card('queue', "The queue is empty", "Add something with `/play` or `/radio`.")
             return await reply(interaction, empty_embed)
 
-        fmt = ""
-        total_duration = 0
-        if current:
-            total_duration += max((current.duration or 0) - player.position(), 0)
-            title = link(song_name(current.data, 60), current.webpage_url)
-            fmt += f"{icon('play')} **{title}** • `{length_of(current.data)}`\n"
-            if current.data.get('group'):
-                fmt += f"-# From {decorate(current.data.get('group_name') or 'a playlist')}\n"
-            fmt += "\n"
-
-        if upcoming:
-            fmt += "**Up next**\n"
-        total_duration += sum(song.get('duration') or 0 for song in upcoming)
-        # The numbers count songs, as on the player card, so a playlist or radio has several
-        items = queue_items(upcoming)
-        shown = 0
-        for i, item in enumerate(items):
-            title = link(song_name(item[0], 60), item[0].get('webpage_url'))
-            number = f"{shown + 1}-{shown + len(item)}" if len(item) > 1 else f"{shown + 1}."
-            if item[0].get('group'):
-                length = fmt_duration(sum(song.get('duration') or 0 for song in item))
-                line = f"`{number}` **{decorate(item_title(item))}** • `{length}`\n-# Next: {title}\n"
-            else:
-                line = f"`{number}` {title} • `{length_of(item[0])}`\n"
-            if i == UP_NEXT_SHOWN or len(fmt) + len(line) > 3700:  # Leave room for footer
-                more = len(upcoming) - shown
-                fmt += f"-# and {more} more song{'s' if more != 1 else ''}\n"
-                break
-            fmt += line
-            shown += len(item)
-
-        total_tracks = len(upcoming) + (1 if current else 0)
-        time_str = None
-        if total_duration > 0:
-            mins, secs = divmod(int(total_duration), 60)
-            time_str = f"{mins // 60}h {mins % 60}m" if mins >= 60 else f"{mins}m {secs}s"
-        embed = card('queue', "Queue", fmt,
-                     meta(f"{total_tracks} song{'s' if total_tracks != 1 else ''}", time_str and f"{time_str} left",
-                          player.radio and "The radio keeps adding more"))
-        await reply(interaction, embed)
+        await reply(interaction, self.queue_card(player))
 
     @app_commands.command(name="stats", description="Shows listeners, songs played and cached, across every server")
     async def stats_info(self, interaction: discord.Interaction):

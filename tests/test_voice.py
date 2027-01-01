@@ -143,6 +143,7 @@ PCM = b'\x01\x00' * 2 * hearing.FRAME_SAMPLES
     ("Don'Ju, add this to road trip.", ('addto', 'road trip')),
     ("Don'Ju, add this song to the road trip playlist.", ('addto', 'the road trip')),
     ("Don'Ju, put it in the playlist called gym, please.", ('addto', 'gym')),
+    ("Don'Ju, add this to my queue.", ('unknown', 'add this to my queue')),
     ("Don'Ju, put this on repeat.", ('repeat', 'song')),
     ("Don'Ju, play more stick figure.", ('more', 'stick figure')),
     ("Don'Ju, less Sublime.", ('less', 'Sublime')),
@@ -1047,7 +1048,7 @@ async def test_buttons(room):
         interaction, button = press(name)
         await button.callback(interaction)
         assert not any('went wrong' in reply for reply in replies), name
-        if name not in ('back', 'queue', 'shuffle', 'radio', 'options', 'mood', 'playlists'):
+        if name not in ('back', 'queue', 'shuffle', 'radio', 'options', 'mood', 'playlists', 'nowplaying'):
             assert room.player.note and '<@1>' in room.player.note[0], name
         if name == 'more':
             assert 'Tuning the radio' in tuning[0][0]  # finding songs takes a few seconds

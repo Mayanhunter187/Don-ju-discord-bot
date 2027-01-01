@@ -19,7 +19,7 @@ BUTTONS = {
     'skip': ('skip', 0, True, lambda music, press: music.skip.callback(music, press)),
     'stop': ('stop', 0, True, lambda music, press: music.stop.callback(music, press)),
     'options': ('⚙️', 0, False, lambda music, press: show_options(music, press)),
-    'queue': ('queue', 1, False, lambda music, press: music.queue_info.callback(music, press)),
+    'queue': ('queue', 1, False, lambda music, press: show_queue(music, press, True)),
     'shuffle': ('shuffle', 1, True, lambda music, press: music.shuffle.callback(music, press)),
     'repeat': ('repeat', 1, True, lambda music, press: music.repeat.callback(music, press, 'next')),
     'listen': ('mic', 1, False, lambda music, press: music.bot.get_cog('Voice').toggle(press)),
@@ -29,6 +29,7 @@ BUTTONS = {
     'less': ('remove', 2, True, lambda music, press: music.less.callback(music, press, 'this')),
     'endradio': ('stop', 2, False, lambda music, press: music.skip.callback(music, press, 'radio')),
     'mood': ('🎚️', 2, False, lambda music, press: show_moods(music, press)),
+    'nowplaying': ('play', 3, False, lambda music, press: show_queue(music, press, False)),
     'undo': ('undo', 2, False, lambda music, press: music.undo.callback(music, press)),
     'playlists': ('playlist', 3, False, lambda music, press: music.bot.get_cog('Playlists').playlists.callback(music.bot.get_cog('Playlists'), press.interaction)),
 }
@@ -42,9 +43,8 @@ class Press:
     """
     by_button = True
 
-    def __init__(self, interaction, private=False):
+    def __init__(self, interaction):
         self.interaction = interaction
-        self.private = private  # show the answer to only the person who pressed
         self.client = interaction.client
         self.guild = interaction.guild
         self.channel = interaction.channel
@@ -69,7 +69,7 @@ class Press:
         pass
 
     async def reply(self, content=None, *, embed=None, ephemeral=False, **kwargs):
-        if ephemeral or self.private:
+        if ephemeral:
             shown = {'embed': embed} if embed else {'content': content}
             done = self.interaction.response.is_done()
             await (self.interaction.followup.send if done else self.interaction.response.send_message)(ephemeral=True, **shown)
@@ -94,7 +94,7 @@ class Control(ui.Button):
         else:
             on = player and player.radio
             label = {'undo': 'Bring back', 'more': 'More like this' if on else 'Keep playing songs like this', 'less': 'Less like this',
-                     'radio': 'Change radio' if on else 'Pick a radio', 'mood': 'Change mood', 'endradio': 'Stop radio'}.get(name, label)
+                     'radio': 'Change radio' if on else 'Pick a radio', 'mood': 'Change mood', 'endradio': 'Stop radio', 'nowplaying': 'Back to now playing'}.get(name, label)
         # The same id on every card, so cards from before an update keep working
         super().__init__(emoji=icon(picture) if picture in LOOK else picture, label=label, row=row, custom_id=f'don-ju:{name}',
                          disabled=bool(player and needs_song and not player.current))
@@ -102,7 +102,7 @@ class Control(ui.Button):
 
     async def callback(self, interaction):
         music = interaction.client.get_cog('Music')
-        press = Press(interaction, private=self.name == 'queue')
+        press = Press(interaction)
         await run(interaction, press, self.name, lambda: self.action(music, press), private=options_panel)
 
 
@@ -162,6 +162,14 @@ async def show_moods(music, press):
     await press.interaction.response.send_message(text, view=MoodMenu(player.radio), ephemeral=True)
 
 
+async def show_queue(music, press, on):
+    """Switch the player card between what's playing and the whole queue, for everyone."""
+    await press.defer()
+    if player := music.players.get(press.guild.id):
+        player.show_queue = on
+        await player.show_card()
+
+
 def options_panel(music, guild_id):
     """What's used less often, for only the one who asked."""
     player = music.players.get(guild_id)
@@ -177,10 +185,12 @@ async def show_options(music, press):
 
 def player_rows(player, *, voice, listening):
     """The buttons for the player card. Without a song, only the ones that do something."""
-    if player.current or player.loading:
+    if player.show_queue and player.current:
+        rows = [('nowplaying', 'pause', 'skip', 'shuffle')]
+    elif player.current or player.loading:
         rows = [('back', 'pause', 'skip', 'stop'),
-                ('more', 'less', 'mood', 'radio', 'endradio') if player.radio else ('more', 'radio'),
-                ('queue', 'playlists', 'options')]
+                ('more', 'less', 'mood', 'radio') if player.radio else ('more', 'radio'),
+                ('queue', 'playlists', 'options', *(['endradio'] if player.radio else []))]
     else:
         rows = [['radio', 'playlists', *(['endradio'] if player.radio else []), *(['undo'] if player.dropped else []), *(['listen'] if voice else [])]]
     return [[Control(name, player, listening) for name in row] for row in rows]
