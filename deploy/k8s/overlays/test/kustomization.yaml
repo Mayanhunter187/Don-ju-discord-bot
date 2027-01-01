@@ -8,4 +8,4 @@ resources:
   - ../../base
 images:
   - name: ghcr.io/mayanhunter187/don-ju-discord-bot
-    newTag: 20270101-2a55c0b
+    newTag: 20270101-defdb3e
