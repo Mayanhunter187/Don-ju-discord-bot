@@ -123,7 +123,7 @@ async def test_the_status_shows_totals_and_only_changes_when_they_do():
     await cog.stats.save()
     await cog.show_status()
     await cog.show_status()
-    assert shown[1:] == ['🎧 2 listening • 1 played • 61 cached']
+    assert shown[1:] == ['🎧 2 listening • 1 played']
     await cog.show_status(again=True)
     assert len(shown) == 3
     cog.song_store.up = False

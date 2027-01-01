@@ -1529,10 +1529,7 @@ class Music(commands.Cog):
         status = "The Don'ju | /help"
         if self.stats.loaded:  # else the song store is down
             totals = await self.stats.totals()
-            usage = await self.song_store.usage() if self.song_store else None
             status = f"🎧 {totals['listeners']} listening • {totals['played']:,} played"
-            if usage:
-                status += f" • {usage[0]:,} cached"
         if again or status != self.status:
             await self.bot.change_presence(activity=discord.CustomActivity(name=status))
             self.status = status
