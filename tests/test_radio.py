@@ -744,6 +744,13 @@ def test_vibe_names():
     assert [vibe_named(said) for said in ('Chill', 'upbeat music', 'old school', 'deep cuts', 'normal', 'chill reggae', 'Chillout', '')] == [
         'chill', 'upbeat', 'old', 'deep', '', None, None, None]
 
+async def test_options_go_back_to_the_player(on):
+    last = playercard.options_panel(on.music, 9).to_components()[0]['components'][-1]['components']
+    assert [button['label'] for button in last] == ['Back to the player']
+    interaction, sent = press_of(on)
+    await playercard.Control('close').callback(interaction)
+    assert sent == ['deleted'] and on.player.note is None  # nobody else needs to hear about it
+
 async def test_options_are_made_again_after_a_press(on):
     interaction, _ = press_of(on)
     views = []

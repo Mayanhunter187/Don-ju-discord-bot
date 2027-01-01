@@ -25,6 +25,7 @@ BUTTONS = {
     'mood': ('radio', 2, False, lambda music, press: radiomenu.show(music, press.interaction)),
     'nowplaying': ('play', 3, False, lambda music, press: show_queue(music, press, False)),
     'pick': ('queue', 3, False, lambda music, press: queuemenu.show(music, press.interaction)),
+    'close': ('play', 3, False, lambda music, press: close(press.interaction)),
     'undo': ('undo', 2, False, lambda music, press: music.undo.callback(music, press)),
     'playlists': ('playlist', 3, False, lambda music, press: music.bot.get_cog('Playlists').playlists.callback(music.bot.get_cog('Playlists'), press.interaction)),
 }
@@ -48,7 +49,7 @@ class Control(ui.Button):
             on = player and player.radio
             idle = player and not (on or player.current or player.loading)
             label = {'undo': 'Bring back', 'more': 'More like this' if on else 'Keep playing songs like this', 'less': 'Less like this',
-                     'radio': 'Edit radio' if on else 'Start a radio' if idle else 'Radio', 'nowplaying': 'Back to now playing', 'pick': 'Play or remove a song'}.get(name, label)
+                     'radio': 'Edit radio' if on else 'Start a radio' if idle else 'Radio', 'nowplaying': 'Back to now playing', 'close': 'Back to the player', 'pick': 'Play or remove a song'}.get(name, label)
         # The same id on every card, so cards from before an update keep working
         super().__init__(emoji=icon(picture) if picture in LOOK else picture, label=label, row=row, custom_id=f'don-ju:{name}',
                          disabled=bool(player and needs_song and not player.current))
@@ -74,7 +75,13 @@ def options_panel(music, guild_id):
     voice = bool(music.bot.get_cog('Voice'))
     names = ['shuffle', 'repeat', *(['undo'] if player and player.dropped else []), *(['listen'] if voice else [])]
     return panel(card('music', "Options", "What you press here changes it for everyone."),
-                 [Control(name, player, music.prefs(guild_id).on) for name in names])
+                 [Control(name, player, music.prefs(guild_id).on) for name in names], [Control('close')])
+
+
+async def close(interaction):
+    """Take a private menu away, so the player card is the last thing in the chat again."""
+    await interaction.response.defer()
+    await interaction.delete_original_response()
 
 
 async def show_options(music, press):

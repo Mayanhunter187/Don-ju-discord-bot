@@ -1034,7 +1034,7 @@ async def test_buttons(room):
 
         response.send_message, response.defer = reply, defer
         replies.clear()
-        interaction = SimpleNamespace(client=room.bot, guild=room.guild, channel=room.channel, user=room.user, response=response, edit_original_response=reply)
+        interaction = SimpleNamespace(client=room.bot, guild=room.guild, channel=room.channel, user=room.user, response=response, edit_original_response=reply, delete_original_response=defer)
         return interaction, next(b for b in buttons.children if b.name == name)
 
     buttons = playercard.PlayerButtons()
@@ -1063,7 +1063,7 @@ async def test_buttons(room):
         interaction, button = press(name)
         await button.callback(interaction)
         assert not any('went wrong' in reply for reply in replies), name
-        if name not in ('back', 'queue', 'shuffle', 'radio', 'options', 'mood', 'playlists', 'nowplaying', 'pick'):
+        if name not in ('back', 'queue', 'shuffle', 'radio', 'options', 'mood', 'playlists', 'nowplaying', 'pick', 'close'):
             assert room.player.note and '<@1>' in room.player.note[0], name
         if name == 'more':
             assert 'Tuning the radio' in tuning[0][0]  # finding songs takes a few seconds
