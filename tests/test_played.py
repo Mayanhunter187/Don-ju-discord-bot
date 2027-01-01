@@ -1,7 +1,6 @@
 import asyncio
 from types import SimpleNamespace
 
-import discord
 import pytest
 from discord.components import _component_factory
 from discord.ui.view import ViewStore
@@ -37,7 +36,7 @@ async def test_played_songs_stay_in_the_chat(room):  # noqa: F811
 
 async def test_a_full_log_starts_another(room):  # noqa: F811
     for number in range(played.LOG_SONGS + 1):
-        finish(room, 'same' if number < 2 else f's{number}')  # Discord refuses a button or choice that's there twice
+        finish(room, 'same' if number < 2 else f's{number}')  # Discord refuses a button that's there twice
         await room.player.show_card(repost=True)
     first, second = logs(room)
     assert first.text.count('Song ') == played.LOG_SONGS and second.text.count('Song ') == 1
@@ -112,19 +111,3 @@ async def test_only_from_the_voice_channel(room):  # noqa: F811
     assert 'Join my voice channel' in (await press(room, 'old'))[0]
     room.guild.voice_client = None
     assert 'Join a voice channel first' in (await press(room, 'old'))[0]
-
-async def test_play_one_again(room):  # noqa: F811
-    finish(room, 'old')
-    await room.player.show_card(repost=True)
-    asked = []
-
-    async def queue_song(interaction, url):
-        asked.append(url)
-
-    room.music.queue_song = queue_song
-    interaction, _ = pressed(room, logs(room)[0], 'don-ju:again', 3, ['old'])
-    [chosen] = played.PlayedButtons().children
-    chosen._refresh_state(interaction, interaction.data)
-    await chosen.callback(interaction)
-    assert asked == ['https://www.youtube.com/watch?v=old']
-    assert isinstance(chosen, discord.ui.Select) and chosen.custom_id == 'don-ju:again'

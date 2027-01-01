@@ -1020,7 +1020,7 @@ class MusicPlayer:
 
     def add_to_log(self, song, lasted):
         item = played.entry(song, queued_by(song), self.cut and f"{self.ended_by or 'Stopped'} at {fmt_duration(lasted)}")
-        item |= {'title': song_name(song), 'line': f"**{link(song_name(song), song.get('webpage_url'))}**"}
+        item |= {'line': f"**{link(song_name(song), song.get('webpage_url'))}**"}
         self.to_log = [*self.to_log, item][-played.LOG_SONGS:]
 
     async def write_log(self):
@@ -1175,7 +1175,6 @@ class Music(commands.Cog):
         self.idle_task = asyncio.create_task(self.leave_when_idle())
         # Answers the buttons of every player card, also from before a restart
         self.bot.add_view(PlayerButtons())
-        self.bot.add_view(played.PlayedButtons())
         self.bot.add_dynamic_items(played.MoreLike)
     async def cog_unload(self):
         for task in (self.store_task, self.stats_task, self.idle_task):

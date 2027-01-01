@@ -1,10 +1,9 @@
 """The log of played songs in the chat, above the player card, with buttons to hear more like one."""
 import time
 
-import discord
 from discord import ui
 
-from pressed import Menu, Press, outside, run, tell
+from pressed import Press, outside, run, tell
 from style import LOOK, decorate, icon, meta
 
 LOG_SONGS = 5  # on one message; then it starts another
@@ -55,28 +54,6 @@ class MoreLike(ui.DynamicItem[ui.Button], template=r'don-ju:like:\d+:(?P<song>[\
         await press(interaction, 'like', lambda music, made: music.more_like(made, self.song_id))
 
 
-class Again(ui.Select):
-    def __init__(self, entries=()):
-        # A song can be in the log twice, but not in a list
-        titles = {item['song']['id']: item['title'] for item in reversed(entries)}
-        super().__init__(placeholder="Play one again", custom_id='don-ju:again', options=[
-            discord.SelectOption(label=title[:100], value=song_id) for song_id, title in titles.items()] or [discord.SelectOption(label="-")])
-
-    async def callback(self, interaction):
-        await press(interaction, 'again', lambda music, made: music.queue_song(made, f"https://www.youtube.com/watch?v={self.values[0]}"))
-
-
-class PlayedButtons(Menu):
-    """Answers for the list on every log, also ones from before a restart."""
-
-    def __init__(self):
-        super().__init__(timeout=None)
-        self.add_item(Again())
-
-    async def interaction_check(self, interaction):
-        return await allowed(interaction)
-
-
 def log_panel(entries):
     """The songs, the last one at the bottom."""
     box = ui.Container(accent_colour=LOOK['music'][1])
@@ -84,8 +61,7 @@ def log_panel(entries):
     for place, item in enumerate(entries):
         about = meta(f"<t:{item['at']}:t>", item['from'], item['ended'])
         box.add_item(ui.Section(ui.TextDisplay(f"{item['line']}\n{about}"), accessory=MoreLike(item['song']['id'], place)))
-    box.add_item(ui.ActionRow(Again(entries)))
     view = ui.LayoutView(timeout=None)
     view.add_item(box)
-    view.stop()  # PlayedButtons and MoreLike answer, as in style.panel
+    view.stop()  # MoreLike answers, as in style.panel
     return view
