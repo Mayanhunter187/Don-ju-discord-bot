@@ -48,7 +48,7 @@ class Control(ui.Button):
             on = player and player.radio
             idle = player and not (on or player.current or player.loading)
             label = {'undo': 'Bring back', 'more': 'More like this' if on else 'Keep playing songs like this', 'less': 'Less like this',
-                     'radio': 'Start a radio' if idle else 'Radio', 'nowplaying': 'Back to now playing', 'pick': 'Play or remove a song'}.get(name, label)
+                     'radio': 'Edit radio' if on else 'Start a radio' if idle else 'Radio', 'nowplaying': 'Back to now playing', 'pick': 'Play or remove a song'}.get(name, label)
         # The same id on every card, so cards from before an update keep working
         super().__init__(emoji=icon(picture) if picture in LOOK else picture, label=label, row=row, custom_id=f'don-ju:{name}',
                          disabled=bool(player and needs_song and not player.current))

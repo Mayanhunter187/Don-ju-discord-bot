@@ -521,6 +521,27 @@ async def test_the_card_says_which_radio_is_on(on):
     on.player.radio = None
     assert names(on.music.player_card(on.player)[1]) == ['back', 'pause', 'skip', 'queue', 'radio', 'playlists', 'options', 'stop']
 
+async def test_the_radio_button_says_edit_while_one_is_on(on):
+    def label():
+        return next(button.label for row in on.music.player_card(on.player)[1] for button in row if button.name == 'radio')
+
+    assert label() == 'Edit radio'
+    on.player.radio = None
+    assert label() == 'Radio'
+
+async def test_anyone_listening_can_edit_a_radio_someone_else_started(on, monkeypatch):
+    on.player.radio.requested_by = 'Me'
+    playlists_of(monkeypatch, [])
+    friend = types.SimpleNamespace(**{**vars(on.user), 'id': 77, 'mention': '<@77>', 'display_name': 'Friend'})
+    interaction, sent = press_of(on)
+    interaction.user = friend
+    await playercard.Control('radio').callback(interaction)
+    assert 'Set its mood' in sent[0]
+    interaction, sent = press_of(on)
+    interaction.user = friend
+    await radiomenu.RadioMenu(on.music, 9).end.callback(interaction)
+    assert not on.player.radio and '<@77>' in on.player.note[0]
+
 async def pick_mood(on, interaction, vibe):
     menu = radiomenu.RadioMenu(on.music, 9)
     await next(button for button in menu.children if getattr(button, 'vibe', None) == vibe).callback(interaction)
