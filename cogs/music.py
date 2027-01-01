@@ -27,7 +27,7 @@ import youtube
 from genres import find_genre, without_genre
 from people import ASKED, FINISHED, LESS, MORE, RADIO_MIN, REPLAYED, SKIPPED, People, unknown_to
 from phrases import MY_RADIO, new_volume, seek_target, skip_count, song_numbers
-from playercard import PlayerButtons, PlayerDials, player_rows
+from playercard import DIALS, PlayerButtons, PlayerDials, player_rows
 import radiomenu
 import tastecard
 from radio import BATCH, FAMILIAR, LONGEST, LOW, POOL_MAX, RETRY_SECONDS, VIBES, Radio, Taste, about, artist_of, plain, vibe_named
@@ -663,7 +663,8 @@ class MusicPlayer:
     disliked = None  # (user id, song, points) of the last song someone didn't like, for /undo
     there = ()  # who was there when the song started
     rejoining = False  # looking up a stream that broke off
-    turns = 0  # how often a dial on the card was used
+    turns = 0  # picks the ids of the dials on the card (playercard.py)
+    dialled = None  # the radio and vibe they showed last
 
     def position(self):
         """How far into the song it is, in seconds."""
@@ -1054,7 +1055,8 @@ class Music(commands.Cog):
         self.idle_task = asyncio.create_task(self.leave_when_idle())
         # Answers the buttons of every player card, also from before a restart
         self.bot.add_view(PlayerButtons())
-        self.bot.add_view(PlayerDials())
+        for kind in DIALS:
+            self.bot.add_view(PlayerDials(kind))
     async def cog_unload(self):
         for task in (self.store_task, self.stats_task, self.idle_task):
             if task:

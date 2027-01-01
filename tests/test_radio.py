@@ -584,12 +584,29 @@ async def test_turning_the_station_dial(on):
     assert 'Join my voice channel' in sent[-1] and len(asked) == 3
 
 async def test_every_dial_on_a_card_is_answered(on):
-    answers = playercard.PlayerDials()
-    assert answers.is_persistent()
-    known = {item.custom_id for item in answers.children}
-    for _ in range(3):
+    answers = [playercard.PlayerDials(kind) for kind in playercard.DIALS]
+    assert all(view.is_persistent() for view in answers)
+    known = {item.custom_id for view in answers for item in view.children}
+    for _ in range(6):
         assert {dial.custom_id for dial in dials(on).values()} <= known
-        on.player.turns += 1
+        on.player.dialled = None
+
+async def test_the_dials_start_fresh_when_voice_changes_the_radio(on, monkeypatch):
+    async def find_radio(what):
+        return types.SimpleNamespace(recipe={'genre': what}, name=what, title='Radio', description='', songs=[tune(f'r{i}', f'R{i}') for i in range(20)], seed=None)
+
+    async def join(interaction):
+        return True
+
+    on.music.find_radio, on.music.join = find_radio, join
+    playlists_of(monkeypatch, [tune(f'c{i}', f'C{i}') for i in range(30)])
+    seen = [dials(on)['station'].custom_id]
+    assert dials(on)['station'].custom_id == seen[0]  # the same while nothing changes
+    for said, station, vibe in (("play some reggae", 'Reggae', 'Vibe: normal'), ("make it more chill", 'Reggae', 'Vibe: chill')):
+        await say(on, f"Don'Ju, {said}")
+        now = dials(on)
+        assert shown(now['station']) == [station] and shown(now['vibe']) == [vibe] and now['station'].custom_id not in seen
+        seen.append(now['station'].custom_id)
 
 def playlists_of(monkeypatch, songs):
     looked = []

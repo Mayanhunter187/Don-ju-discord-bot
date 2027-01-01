@@ -33,6 +33,7 @@ BUTTONS = {
 
 STEER = ('more', 'less')
 DIALS = ('station', 'vibe')
+DIAL_IDS = 4  # see Dial
 
 
 class Press:
@@ -127,11 +128,12 @@ async def run(interaction, press, name, action, private=None):
 class Dial(ui.Select):
     """A list on the player card that shows what's picked: the station, or its vibe.
 
-    Discord keeps showing what someone picked, also when it didn't work. A list with
-    another id starts fresh, so each time it's used its id switches between two.
+    Discord keeps showing what someone picked, also when it didn't work or when the radio
+    was changed by voice since. A list with another id starts fresh, so it gets the next
+    of a few ids each time it's used or the radio changes.
     """
     def __init__(self, kind, turn=0, options=None):
-        super().__init__(custom_id=f'don-ju:{kind}:{turn % 2}', options=options or [discord.SelectOption(label='-')],
+        super().__init__(custom_id=f'don-ju:{kind}:{turn % DIAL_IDS}', options=options or [discord.SelectOption(label='-')],
                          placeholder="Start a radio: pick a station")
         self.kind = kind
 
@@ -156,7 +158,7 @@ class Dial(ui.Select):
                     return radiomenu.start(music, press, search, include_song=how != 'like')
             await run(interaction, press, self.kind, action)
         if player := music.players.get(interaction.guild.id):
-            player.turns += 1
+            player.dialled = None
             player.refresh()
 
     async def typed(self, interaction, search):
@@ -182,6 +184,10 @@ def player_rows(music, player, *, voice, listening):
     def buttons(*names):
         return [Control(name, player, listening) for name in names]
 
+    now = (player.radio.group, player.radio.recipe.get('vibe')) if player.radio else ()
+    if player.dialled != now:
+        player.dialled = now
+        player.turns += 1
     station = [Dial('station', player.turns, radiomenu.stations(music, player.guild.id))]
     if not (player.current or player.loading):
         names = [*(['undo'] if player.dropped else []), *(['endradio'] if player.radio else []), *(['listen'] if voice else [])]
@@ -220,13 +226,12 @@ class PlayerButtons(ui.View):
 
 
 class PlayerDials(ui.View):
-    """Answers for the dials on every player card."""
+    """Answers for one of the dials on every player card."""
 
-    def __init__(self):
+    def __init__(self, kind):
         super().__init__(timeout=None)
-        for kind in DIALS:
-            for turn in range(2):
-                self.add_item(Dial(kind, turn))
+        for turn in range(DIAL_IDS):
+            self.add_item(Dial(kind, turn))
 
     async def interaction_check(self, interaction):
         return await allowed(interaction)
