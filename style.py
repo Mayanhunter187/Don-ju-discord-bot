@@ -54,6 +54,13 @@ def escape(text):
     """Show a title as it is: no bold, links or anything else from the stars and brackets in it."""
     return re.sub(r'([\\*_~`|\[\]])', r'\\\1', text)
 
+NOISE = re.compile(r"\s*[(\[](?:(?:the|official|music|lyrics?|audio|video|visuali[sz]er|hd|hq|4k|uhd|full|m/?v|remastered|version|explicit|clip|\d{4})\W*)+[)\]]",
+                   re.IGNORECASE)
+
+def tidy(title):
+    """A YouTube title without "(Official Music Video)" and the like."""
+    return NOISE.sub('', title or '').strip() or title or 'Unknown Title'
+
 def decorate(title):
     """Queue groups are stored with a plain 📻 or 📃 in front; show the bot's icon instead."""
     for name in ('radio', 'playlist'):

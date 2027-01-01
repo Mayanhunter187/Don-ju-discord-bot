@@ -461,10 +461,26 @@ async def test_the_menu_offers_the_song_the_artist_recent_ones_and_genres(on):
     assert [(label, what) for label, what, *_ in offered[:5]] == [
         ('My radio', 'Songs you like, with a few new ones'), ('Lit - KBong', "Like the song that's on"), ('KBong', "The artist that's on"), ('Sublime', 'Played here before'), ('Reggae', 'Played here before')]
     assert [label for label, *_ in offered].count('Reggae') == 1 and offered[1][2] == 'u' and len(offered) <= 25
-    for name in 'abcdef':
-        on.music.taste(9).started(name, name)
-    short = [label for label, *_ in radiomenu.offered(on.music, 9)]
-    assert short[:6] == ['My radio', 'f', 'e', 'd', 'c', 'Reggae'] and len(short) == 5 + len(radiomenu.GENRES)
+
+async def test_the_menu_keeps_genres_and_earlier_radios_apart(on):
+    taste = on.music.taste(9)
+    for name, search in (('Stick Figure', 'Stick Figure'), ('Reggae', 'Reggae'), ('Sublime', 'Sublime'),
+                         ('Paramore - All I Wanted (Official Audio)', 'https://www.youtube.com/watch?v=p')):
+        taste.started(name, search)
+    genres, before = radiomenu.offered(on.music, 9)
+    assert before == [('Songs like Paramore - All I Wanted', 'https://www.youtube.com/watch?v=p'), ('Sublime', 'Sublime')]  # not the one that's on
+    assert [label for label, _ in genres] == list(radiomenu.GENRES)
+    on.player.radio = Radio({'genre': 'Reggae'}, '📻 Reggae')
+    genres, before = radiomenu.offered(on.music, 9)
+    assert 'Reggae' not in dict(genres) and ('Stick Figure', 'Stick Figure') in before
+    on.player.radio = Radio({'song': 'p'}, '📻 Paramore - All I Wanted (Official Audio)')
+    assert 'Songs like Paramore - All I Wanted' not in dict(radiomenu.offered(on.music, 9)[1])
+    assert 'Playing now: **songs like Paramore - All I Wanted**' in radiomenu.menu_card(on.music, 9).description
+    on.player.radio = Radio({'person': 1, 'seeds': []}, '📻 My radio')
+    menu = radiomenu.RadioMenu(on.music, 9)
+    assert menu.to_components() and menu.mine not in menu.children
+    on.player.radio = None
+    assert 'Start a radio' in radiomenu.menu_card(on.music, 9).description and radiomenu.RadioMenu(on.music, 9).to_components()
 
 async def test_picking_from_the_menu_starts_it(on):
     asked, sent = [], []
@@ -483,14 +499,15 @@ async def test_picking_from_the_menu_starts_it(on):
     interaction = types.SimpleNamespace(guild=on.guild, user=on.user, response=types.SimpleNamespace(send_message=send))
     await music.Music.radio.callback(on.music, interaction)  # without a name
     [(content, menu, private)] = sent
-    assert 'Stick Figure\nThis radio is on' in content and private and menu.to_components()
-    menu.pick._values = ['0']
-    await menu.pick.callback(interaction)
-    menu.pick._values = [str(len(menu.offered) - 1)]
-    await menu.pick.callback(interaction)
+    assert 'Edit radio\nPlaying now: **Stick Figure**' in content and private
+    assert [len(row['components']) for row in menu.to_components()] == [5, 1, 3]  # nothing played before, so no list of that
+    await menu.mine.callback(interaction)
+    [genres] = [item for item in menu.children if isinstance(item, radiomenu.Radios)]
+    genres._values = [str(len(genres.radios) - 1)]
+    await genres.callback(interaction)
     assert asked == ['my radio', 'Chillout']
     on.user.voice = None
-    await menu.pick.callback(interaction)
+    await genres.callback(interaction)
     assert 'Join a voice channel' in sent[-1][0] and len(asked) == 2
 
 async def test_starting_a_radio_with_nothing_on_plays_the_last_one(on):
@@ -536,7 +553,7 @@ async def test_anyone_listening_can_edit_a_radio_someone_else_started(on, monkey
     interaction, sent = press_of(on)
     interaction.user = friend
     await playercard.Control('radio').callback(interaction)
-    assert 'Set its mood' in sent[0]
+    assert 'Pick a mood' in sent[0]
     interaction, sent = press_of(on)
     interaction.user = friend
     await radiomenu.RadioMenu(on.music, 9).end.callback(interaction)
@@ -574,7 +591,7 @@ async def test_the_mood_menu_shows_the_mood_and_goes_away(on, monkeypatch):
     assert green == ['Throwbacks']
     interaction, sent = press_of(on)
     await playercard.Control('mood').callback(interaction)
-    assert 'Set its mood' in sent[0] and 'Chill' in sent[0]  # from a card before the update
+    assert 'Pick a mood' in sent[0]  # from a card before the update
     playlists_of(monkeypatch, [])
     interaction, sent = press_of(on)
     await pick_mood(on, interaction, 'deep')
@@ -594,7 +611,7 @@ async def test_the_radio_menu_stops_it_or_starts_one_like_the_song(on):
     interaction, sent = press_of(on)
     await radiomenu.RadioMenu(on.music, 9).end.callback(interaction)
     assert sent[0] == 'deleted' and not on.player.radio and '<@1>' in on.player.note[0]
-    assert labels() == ['Type an artist, song or genre', 'Songs like this one']
+    assert labels() == ['Songs I like', 'Type an artist or song', 'Songs like this one']
     asked = []
 
     async def more(music, press, what):
@@ -604,7 +621,7 @@ async def test_the_radio_menu_stops_it_or_starts_one_like_the_song(on):
     await radiomenu.RadioMenu(on.music, 9).like.callback(press_of(on)[0])
     assert asked == ['this']
     on.player.current.data['is_live'] = True
-    assert labels() == ['Type an artist, song or genre']
+    assert labels() == ['Songs I like', 'Type an artist or song']
 
 async def test_keep_playing_songs_like_this_starts_a_radio(on, monkeypatch):
     async def join(press):

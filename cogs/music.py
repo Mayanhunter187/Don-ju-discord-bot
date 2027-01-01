@@ -33,7 +33,7 @@ import radiomenu
 import tastecard
 from radio import BATCH, FAMILIAR, LONGEST, LOW, POOL_MAX, RETRY_SECONDS, VIBES, Radio, Taste, about, artist_of, plain, vibe_named
 from stats import Stats
-from style import MENU_SECONDS, NO_MENTIONS, card, decorate, err, escape, icon, meta, panel, progress_bar, reply
+from style import MENU_SECONDS, NO_MENTIONS, card, decorate, err, escape, icon, meta, panel, progress_bar, reply, tidy
 
 log = logging.getLogger(__name__)
 
@@ -190,13 +190,6 @@ def explain(error):
 
 def link(title, url):
     return f"[{escape(title)}]({url})" if url else escape(title)
-
-NOISE = re.compile(r"\s*[(\[](?:(?:the|official|music|lyrics?|audio|video|visuali[sz]er|hd|hq|4k|uhd|full|m/?v|remastered|version|explicit|clip|\d{4})\W*)+[)\]]",
-                   re.IGNORECASE)
-
-def tidy(title):
-    """A YouTube title without "(Official Music Video)" and the like."""
-    return NOISE.sub('', title or '').strip() or title or 'Unknown Title'
 
 def song_name(song, limit=80):
     """A song in a list: its title, and who it's by if the title doesn't say."""
