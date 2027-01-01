@@ -18,6 +18,7 @@ from discord.ext import commands
 
 import metrics
 from cogs.music import find_songs, queue_choices, shorten
+from guide import BASICS
 from hearing import Listener
 from phrases import MY_RADIO, after_name, parse_command, pick_item, song_numbers
 from speech import Speech
@@ -38,38 +39,6 @@ STATUS_AFTER = 1  # seconds; what's quicker doesn't need a "Looking that up..."
 # Cards for these go away after a minute: the player card shows how things are now
 BRIEF = {'pause', 'resume', 'seek', 'volume', 'repeat', 'shuffle', 'playing', 'unlisten'}
 BRIEF_SECONDS = 60
-GUIDE = (
-    "Start with **\"Don'Ju\"**, then:\n"
-    "\n**Play**\n"
-    "• **play** and a song name, or **play something random**\n"
-    "• **play** a song name **next** to put it first\n"
-    "• **play the playlist** and a name\n"
-    "• **radio** and a genre, an artist or a song name, or **play some reggae**\n"
-    "• **more like this**, or **less like this**, which skips it too\n"
-    "\n**Radio**\n"
-    "• **play my radio** for songs you like, with a few new ones\n"
-    "• **start a radio** goes on from this song, or with the last radio\n"
-    "• **change the radio to** and an artist or genre, **turn off the radio**\n"
-    "• **more** and an artist or genre, **less** and an artist, or **less of this artist**\n"
-    "• **make it more chill**, **upbeat**, **throwbacks** or **deep cuts**, and **normal vibe**\n"
-    "\n**Your own playlists**\n"
-    "• **make a playlist of** a genre, artists or **what we play most**\n"
-    "• **save this as** and a name, then **play the playlist** and that name\n"
-    "• **show the playlists**\n"
-    "\n**Control**\n"
-    "• **pause**, **resume**, **back**, **play it again**\n"
-    "• **skip**, **skip 3** for the next three, **skip the playlist**, **skip all**\n"
-    "• **skip song 3** or **skip songs 5 to 10** for those numbers on the card\n"
-    "• **go to 1:30**, **forward 30 seconds**, **back 10 seconds**\n"
-    "• **louder**, **quieter**, **volume 80**, **mute**\n"
-    "• **repeat** this song, **repeat the queue**, **stop repeating**\n"
-    "• **stop** clears everything, **undo** brings it back\n"
-    "\n**Queue**\n"
-    "• **show the queue**, **what's playing**, **stats**\n"
-    "• **shuffle**, **clear the queue**\n"
-    "• **skip to** or **remove** and a song name, its number or numbers, **the radio** or **the playlist**\n"
-    "\n**Listening**\n"
-    "• **stop listening** for everyone, **stop listening to me** for just you")
 
 
 class VoiceInteraction:
@@ -472,6 +441,8 @@ class Voice(commands.Cog):
                 await music.less.callback(music, interaction, argument)
             elif name == 'saveplaylist' and self.library:
                 await self.library.save.callback(self.library, interaction, argument)
+            elif name == 'addto' and self.library:
+                await self.library.add_by_name(interaction, argument)
             elif name == 'playlists' and self.library:
                 await self.library.playlists.callback(self.library, interaction)
             elif name in ('remove', 'jump'):
@@ -486,7 +457,7 @@ class Voice(commands.Cog):
             elif name == 'taste':
                 await interaction.send("Everyone would see it here. Type `/mytaste`, and only you do.", ephemeral=True)
             elif name == 'help':
-                await interaction.send(embed=card('mic', "What you can say", GUIDE), ephemeral=True, seconds=90)
+                await interaction.send(embed=card('mic', "What you can say", BASICS), ephemeral=True, seconds=90)
             else:
                 reply = "I don't know that one." if argument else "Yes?"
                 await interaction.send(f"{reply} Say **\"Don'Ju, help\"** for what I can do.", ephemeral=True)

@@ -140,6 +140,11 @@ PCM = b'\x01\x00' * 2 * hearing.FRAME_SAMPLES
     ("Don'Ju, make me a reggae playlist.", ('makeplaylist', 'reggae')),
     ("Don'Ju, save this as road trip.", ('saveplaylist', 'road trip')),
     ("Don'Ju, show the playlists.", ('playlists', '')),
+    ("Don'Ju, add this to road trip.", ('addto', 'road trip')),
+    ("Don'Ju, add this song to the road trip playlist.", ('addto', 'the road trip')),
+    ("Don'Ju, put it in the playlist called gym, please.", ('addto', 'gym')),
+    ("Don'Ju, add this to my queue.", ('unknown', 'add this to my queue')),
+    ("Don'Ju, put this on repeat.", ('repeat', 'song')),
     ("Don'Ju, play more stick figure.", ('more', 'stick figure')),
     ("Don'Ju, less Sublime.", ('less', 'Sublime')),
     ("Don'Ju, turn off the radio.", ('skip', 'radio')),
@@ -211,6 +216,7 @@ PCM = b'\x01\x00' * 2 * hearing.FRAME_SAMPLES
     ("Don'Ju, upbeat vibes please.", ('more', 'upbeat')),
     ("Don'Ju, change the vibe to throwbacks.", ('more', 'throwbacks')),
     ("Don'Ju, back to normal.", ('more', 'normal')),
+    ("Don'Ju, set the mood to chill.", ('more', 'chill')),
     ("Don'Ju, more chill.", ('more', 'chill')),
     ("Don'Ju, play Party Rock Anthem.", ('play', 'Party Rock Anthem')),
     ("Don'Ju, play party vibes.", ('play', 'party vibes')),
@@ -295,14 +301,14 @@ async def test_skipping_by_number(room):
 
 async def test_the_queue_shows_a_radio_as_one_item(room):
     text = await say(room, "Don'Ju, show the queue")
-    assert '`1.` [Song a]' in text and '`2-3` **📻 Bee (2 songs)**' in text and 'Next: [Song b]' in text and '`4.` [Song d]' in text
+    assert '`1.` Song a' in text and '`2-3` **📻 Bee (2 songs)**' in text and 'Next: Song b' in text and '`4.` Song d' in text
     assert 'Song c' not in text and 'From' not in text
     room.player.current.data = song('now', group='g', group_name='📻 Bee')
     for i in range(20):
         room.player.queue.put_nowait(song(f'x{i}'))
     text = await say(room, "Don'Ju, show the queue")
-    assert 'From 📻 Bee' in text and '`16.` [Song x11]' in text and 'Song x12' not in text and 'and 8 more songs' in text
-    assert '`15.` Song x10' in (card := room.music.player_card(room.player)[0].description) and 'Song x11' not in card and 'and 9 more' in card
+    assert 'From 📻 Bee' in text and '`16.` Song x11' in text and 'Song x12' not in text and 'and 8 more songs' in text
+    assert '`5.` Song x0' in (card := room.music.player_card(room.player)[0].description) and 'Song x1' not in card and 'and 19 more in Queue' in card
 
 async def test_leave_is_typed_and_keeps_the_queue(room):
     replies = []
@@ -547,7 +553,7 @@ async def test_skip_a_playlist_or_everything(room):
 
 async def test_playing_and_queue(room):
     assert 'Now playing' in await say(room, "Don'Ju, what's playing?")
-    assert room.player.card.text.startswith('### ▶️ Now playing\n**[Song now](u)**') and '`0:20 / 1:00`' in room.player.card.text
+    assert room.player.card.text.startswith('-# ▶️ Now playing\n### [Song now](u)') and '`0:20 / 1:00`' in room.player.card.text
     text = await say(room, "Don'Ju, show the queue")
     assert 'Bee (2 songs)' in text and '5 songs' in text
 
@@ -610,7 +616,7 @@ async def test_voice_shows_who_queued_a_song(room, monkeypatch):
     monkeypatch.setattr(music, 'playlist_info', playlist_info)
     room.music.players[9].current.webpage_url = 'https://youtu.be/dQw4w9WgXcQ'
     said = await say(room, "Don'Ju, radio")
-    assert '**Me** used a voice command' in said and '### 📻 Radio' in said and 'Songs like **' in said and '1 songs' not in said
+    assert '**Me** used a voice command' in said and '### 📻 More songs like this' in said and 'Songs like **' in said and '1 songs' not in said
     assert len(room.channel.messages) == 1
     assert room.music.players[9].queue._queue[-1]['by_voice'] is True
 
@@ -712,7 +718,7 @@ async def test_pause_keeps_the_position(room):
     room.player.paused_at -= 5
     assert room.player.paused and room.player.position() == pytest.approx(15, abs=1)
     text = room.music.player_card(room.player)[0].description
-    assert '### ⏸️ Paused' in text and '`0:15 / 1:00`' in text
+    assert '-# ⏸️ Paused' in text and '`0:15 / 1:00`' in text
     assert 'paused already' in await say(room, "Don'Ju, pause")
     await say(room, "Don'Ju, resume")
     assert not room.player.paused and room.player.position() == pytest.approx(15, abs=1)
@@ -849,7 +855,7 @@ async def test_the_loop_repeats_goes_back_and_seeks(room, monkeypatch):
     assert room.queue() == ['d', 'a'] and [s['id'] for s in room.player.history] == ['a', 'b']
 
 def names(rows):
-    return [getattr(item, 'kind', None) or item.name for row in rows for item in row]
+    return [item.name for row in rows for item in row]
 
 async def test_one_player_card(room):
     await room.player.show_card(repost=True)
@@ -867,14 +873,17 @@ async def test_one_player_card(room):
     room.player.current = playing
     room.player.say('⏭️ Skipped by <@1>')
     text = room.music.player_card(room.player)[0].description
-    assert 'Skipped by <@1>' in text and '**Up next**\n`1.` Song a\n`2.` Song b\n`3.` Song c\n`4.` Song d\n-# Say "skip song 2" or "skip songs 2 to 4"' in text and 'Volume' not in text
+    assert 'Skipped by <@1>' in text and '**Up next**\n`1.` Song a\n`2.` Song b\n`3.` Song c\n`4.` Song d\n-# Say "skip song 2"' in text and 'Volume' not in text and 'Repeating' not in text
     room.player.volume *= 1.5
-    assert 'Volume 150%' in room.music.player_card(room.player)[0].description
+    room.player.repeat, room.music.prefs(9).on = 'song', False
+    text = room.music.player_card(room.player)[0].description
+    assert 'Volume 150%' in text and 'Repeating this song' in text and 'Voice control is off' in text
+    room.music.prefs(9).on = True
     room.player.current = None
     embed, rows = room.music.player_card(room.player)
-    assert 'Nothing is playing' in embed.description and names(rows) == ['station', 'listen']
+    assert 'Nothing is playing' in embed.description and names(rows) == ['radio', 'playlists', 'listen']
     room.player.dropped = [song('x')]
-    assert names(room.music.player_card(room.player)[1]) == ['station', 'undo', 'listen']
+    assert names(room.music.player_card(room.player)[1]) == ['radio', 'playlists', 'undo', 'listen']
 
 async def test_the_bar_moves_every_second(room):
     await room.player.show_card()
@@ -917,15 +926,15 @@ async def test_a_note_goes_off_the_card_again(room, monkeypatch):
 
 def test_buttons_say_what_they_do(room):
     def labels():
-        return [b.label for row in [*room.music.player_card(room.player)[1], options()] for b in row if b.type == discord.ComponentType.button]
+        return [b.label for row in [*room.music.player_card(room.player)[1], options()] for b in row]
 
     def options():
         return next(row for row in playercard.options_panel(room.music, 9).walk_children() if isinstance(row, discord.ui.ActionRow)).children
 
-    assert labels() == ['Back', 'Pause', 'Skip', 'Stop', 'Queue', 'Options', 'Shuffle', 'Repeat', 'Stop listening']
+    assert labels() == ['Back', 'Pause', 'Skip', 'Queue', 'Radio', 'Playlists', 'Options', 'Stop', 'Shuffle', 'Repeat: off', 'Stop listening']
     room.player.paused_at, room.player.repeat = 1, 'song'
     room.music.prefs(9).on = False
-    assert {'Resume', 'Repeating song', 'Start listening'} <= set(labels())
+    assert {'Resume', 'Repeat: song', 'Start listening'} <= set(labels())
 
 async def test_the_card_stays_at_the_bottom(room, monkeypatch):
     monkeypatch.setattr(music, 'SINK_QUIET', 0.02)
@@ -1008,12 +1017,12 @@ async def test_buttons(room):
         async def reply(content=None, *, embed=None, view=None, ephemeral=False, allowed_mentions=None):
             replies.append(content or (embed.description if embed else text_of(view)))
 
-        async def defer():
+        async def defer(**kwargs):
             pass
 
         response.send_message, response.defer = reply, defer
         replies.clear()
-        interaction = SimpleNamespace(client=room.bot, guild=room.guild, channel=room.channel, user=room.user, response=response)
+        interaction = SimpleNamespace(client=room.bot, guild=room.guild, channel=room.channel, user=room.user, response=response, edit_original_response=reply)
         return interaction, next(b for b in buttons.children if b.name == name)
 
     buttons = playercard.PlayerButtons()
@@ -1042,7 +1051,7 @@ async def test_buttons(room):
         interaction, button = press(name)
         await button.callback(interaction)
         assert not any('went wrong' in reply for reply in replies), name
-        if name not in ('back', 'queue', 'shuffle', 'radio', 'options'):
+        if name not in ('back', 'queue', 'shuffle', 'radio', 'options', 'mood', 'playlists', 'nowplaying', 'pick'):
             assert room.player.note and '<@1>' in room.player.note[0], name
         if name == 'more':
             assert 'Tuning the radio' in tuning[0][0]  # finding songs takes a few seconds
@@ -1300,7 +1309,7 @@ async def test_icons_are_uploaded_once(monkeypatch):
     assert style.icon('skip').startswith('<:dj_skip_')
     assert style.decorate('📻 Bee').startswith('<:dj_radio_')
 
-@pytest.mark.parametrize('position, knob', [(0, 0), (50, 6), (100, 11), (400, 11)])
+@pytest.mark.parametrize('position, knob', [(0, 0), (50, 4), (100, 8), (400, 8)])
 def test_progress_bar(monkeypatch, position, knob):
     monkeypatch.setattr(style, 'uploaded', {name: f'[{name}]' for name in style.LOOK})
     parts = style.progress_bar(position, 100).strip('[]').split('][')

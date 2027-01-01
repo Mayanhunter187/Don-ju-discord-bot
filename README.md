@@ -9,13 +9,13 @@ downloaded once and cached on disk, and the queue survives restarts.
 |---|---|
 | `/play <url or search>` | Play a URL, or pick from the top five search results. A playlist URL adds its first 100 songs. `random` plays a cached song. |
 | `/radio [genre, artist, song or url]` | `my radio` plays songs you like with a few new ones. On its own, a menu with the song that's on, recent radios and genres. Songs of a genre (`genres.py`), of an artist or several mixed with similar ones, or like a song. All come from the Mixes YouTube makes. It queues 5 at a time and keeps going until `/skip playlist` or `/stop`. |
-| `/more <artist, genre, vibe or this>`, `/less <artist or this>` | Steer the radio that's on. `this` goes by the song that's playing: more brings similar songs, less skips it, leaves its artist off and puts similar songs off. |
+| `/more <artist, genre, mood or this>`, `/less <artist or this>` | Steer the radio that's on. `this` goes by the song that's playing: more brings similar songs, less skips it, leaves its artist off and puts similar songs off. |
 | `/mytaste` | Show only you what the bot learned you like, take things off it, or start over |
 | `/playing` | Show the current song and its progress |
 | `/playlist <name or url>` | Play a saved playlist, or one from YouTube, up to 100 songs |
 | `/save <name>` | Save what's on as a playlist: for a radio also what it played |
 | `/makeplaylist <about> [name]` | Make and save a playlist of about 25 songs about a genre, artists or a song, or "what we play most" |
-| `/playlists`, `/deleteplaylist <name>` | Show the saved playlists, or delete one you made |
+| `/playlists`, `/deleteplaylist <name>` | A menu to play, change and make saved playlists (also Playlists on the player card), or delete one you made. Anyone can add songs; the rest is for who made it and who manages the server. By voice: "add this to road trip" |
 | `/skip [count]` | Skip to the next song. A number skips several, `song 3` or `5-10` skips those numbers on the card, `playlist` the rest of the playlist or radio, `all` everything. |
 | `/pause`, `/resume` | Pause the song, and carry on |
 | `/back`, `/replay` | Go back to the previous song, or start this one over |
@@ -31,7 +31,7 @@ downloaded once and cached on disk, and the queue survives restarts.
 | `/remove <item>` | Remove songs from the queue, by number (`3`, `5-10`) or picked from the list, or a whole playlist or radio; if one of its songs is playing, that is skipped too. |
 | `/cache` | Show cache size and the largest cached songs |
 | `/sync` | Clear guild-specific commands (admin only) |
-| `/help` | List commands |
+| `/help` | The basics, and every command by topic |
 
 Anything up to 1.5 hours plays, so whole DJ sets do too; radios keep to songs of up to 10 minutes.
 Streams that are live on YouTube or Twitch play straight from there, sound only, until they end or someone
@@ -39,8 +39,9 @@ skips them; one that breaks off is joined again. Playlists have to be public or 
 a link to a song inside a playlist (`watch?v=...&list=...`) plays just that song.
 
 What's playing is one message, the player card, with buttons for most of the above; Options has the rest.
-Its station list shows the radio that's on and starts another. While one is on, the vibe list makes it
-chill, upbeat, throwbacks or deep cuts, from playlists people made for that (`VIBES` in `radio.py`).
+It names the next 5 songs; Queue shows them all, and there you can play one now or remove some (`queuemenu.py`).
+Radio starts, changes or stops a radio, and sets its mood: chill, upbeat, throwbacks or deep cuts, from playlists
+people made for that (`VIBES` in `radio.py`). With nothing else waiting, one button keeps playing songs like this one.
 A new song gets a new one, and the old one is removed.
 
 A radio learns (`radio.py`): a song skipped in its first 30 seconds isn't played by a radio
@@ -55,6 +56,10 @@ for both bots; `/mytaste` shows and clears it.
 
 Songs people ask for go before the radio's. Saved playlists are kept per server in the
 song store, which both bots share, so they need the store.
+
+Only people in the bot's voice channel can change the music, with a button or a command. Anyone can use
+the ones that only show something: `/queue`, `/playing`, `/stats`, `/cache`, `/mytaste`. Commands work in servers, not in
+direct messages.
 
 The bot leaves the voice channel after 5 minutes with nothing playing, or with nobody
 there even if something is.
@@ -202,6 +207,6 @@ The `.gif` ones are animated, for while people wait.
 
 ## Song details
 
-A song's card shows its artist, album, views, likes and so on from yt-dlp's
+A song's card shows its artist, album, views, likes, year and plays from yt-dlp's
 `info.json`, so the numbers are from when the song was downloaded. How often it was
 played is counted by `stats.py`, over both bots.

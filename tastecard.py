@@ -4,13 +4,13 @@ from discord import ui
 
 import radiomenu
 from phrases import MY_RADIO
-from style import card, err, escape, meta
+from pressed import Menu
+from style import MENU_SECONDS, card, err, escape, meta
 
 ARTISTS_SHOWN = 8
 SONGS_SHOWN = 8
 AVOIDED_SHOWN = 4
 SKIPPED_SHOWN = 5  # all of them fit in one menu, which holds 25
-MENU_SECONDS = 300
 STORE_DOWN = "I can't reach the place where I keep what people like. Try again in a moment."
 
 
@@ -31,7 +31,7 @@ def taste_card(music, taste, note=None):
                 meta("Only you can see this", "Learned from what you ask for, replay, hear to the end and skip", "Fades over time"))
 
 
-class TasteMenu(ui.View):
+class TasteMenu(Menu):
     def __init__(self, music, user_id):
         super().__init__(timeout=MENU_SECONDS)
         self.music = music

@@ -5,6 +5,7 @@ import types
 import weakref
 from types import SimpleNamespace
 
+import discord
 import pytest
 
 import youtube
@@ -470,12 +471,12 @@ async def test_join_says_when_the_voice_server_cannot_be_reached():
         raise TimeoutError
 
     music_cog = full_cog()
-    channel = SimpleNamespace(name='General', connect=connect)
+    channel = SimpleNamespace(name='General', connect=connect, permissions_for=lambda me: discord.Permissions.all(), user_limit=0)
     music_cog.get_player = lambda interaction: SimpleNamespace()
     interaction = SimpleNamespace(
         channel=None,
         response=SimpleNamespace(defer=nothing), followup=SimpleNamespace(send=send),
-        guild=SimpleNamespace(voice_client=None), user=SimpleNamespace(voice=SimpleNamespace(channel=channel)))
+        guild=SimpleNamespace(voice_client=None, me=None), user=SimpleNamespace(voice=SimpleNamespace(channel=channel)))
     assert await music_cog.join(interaction) is False
     assert "couldn't connect" in sent[-1]
 
@@ -490,7 +491,7 @@ def test_fmt_count(number, text):
 def test_song_stats_on_a_card(songs):
     facts = {'id': 'a', 'view_count': 3_814_978, 'like_count': 29188, 'comment_count': 0, 'upload_date': '20190920',
              'channel': 'The Movement - Topic', 'by_voice': True}
-    assert music.song_stats(facts, 1) == '-# 3.8M views  •  29.2K likes  •  0 comments  •  2019  •  played 1 time'
+    assert music.song_stats(facts, 1) == '-# 3.8M views  •  29.2K likes  •  2019  •  played 1 time'
     assert music.artist_line(facts) == 'The Movement'
     # After a restart only the song's info.json has them, and it can't say who queued it
     (songs / 'a.info.json').write_text(json.dumps(facts | {'artists': ['A', 'B'], 'album': 'Set Sail', 'release_year': 2008}))
@@ -694,9 +695,10 @@ async def test_only_the_active_replica_answers_commands():
     import main
     client = types.SimpleNamespace(active=asyncio.Event())
     tree = types.SimpleNamespace(client=client)
-    assert not await main.CommandTree.interaction_check(tree, None)
+    interaction = types.SimpleNamespace(guild=object())
+    assert not await main.CommandTree.interaction_check(tree, interaction)
     client.active.set()
-    assert await main.CommandTree.interaction_check(tree, None)
+    assert await main.CommandTree.interaction_check(tree, interaction)
 
 
 @pytest.mark.parametrize('title, channel, name, heading', [

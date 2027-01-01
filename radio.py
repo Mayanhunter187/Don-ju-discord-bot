@@ -36,7 +36,7 @@ VIBE_WORDS = '|'.join([*(said for *_, said in VIBES.values()), NORMAL])
 
 def vibe_named(said):
     """The vibe someone means: its key, '' for back to normal, or None if it's no vibe."""
-    said = re.sub(r"(?:\W+(?:vibes?|songs?|music|stuff|please))+\W*$", '', said.strip(), flags=re.IGNORECASE)
+    said = re.sub(r"(?:\W+(?:vibes?|moods?|songs?|music|stuff|please))+\W*$", '', said.strip(), flags=re.IGNORECASE)
     if re.fullmatch(NORMAL, said, re.IGNORECASE):
         return ''
     return next((key for key, (*_, words) in VIBES.items() if re.fullmatch(words, said, re.IGNORECASE)), None)
