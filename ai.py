@@ -33,11 +33,12 @@ ALLOWED = {'play', 'playnext', 'random', 'radio', 'myradio', 'playlist', 'more',
 PROMPT = """You turn what someone says to a Discord music bot into commands it knows. These are all of them:
 play <song> | play <song> next | play something random | play the playlist <name>
 radio <genre, artist or song> (starts a radio, which keeps adding songs) | play my radio (songs they like) | turn off the radio
-more <artist or genre> (adds more of it to the radio that's on) | less <artist> | more like this | less like this
+more <artist or genre> (adds more of it to the radio that's on) | less <artist> | more like this
+less like this (they dislike the song that's on: skips it and plays less like it)
 make it more chill | make it more upbeat | make it more throwbacks | make it more deep cuts | back to normal
-pause | resume | skip | skip <number> | back | play it again | go to <1:30> | forward <30 seconds> | back <10 seconds>
+pause | resume | skip (the song that's on) | skip <number> | back | play it again | go to <1:30> | forward <30 seconds> | back <10 seconds>
 louder | quieter | volume <0 to 100> | repeat this song | repeat the queue | stop repeating | shuffle
-remove <song> | skip to <song> | undo | show the queue | what's playing
+remove <name of a waiting song> | skip to <name of a waiting song> | undo | show the queue | what's playing
 
 Answer with only a JSON list of 0 to 3 commands, in the order to do them, such as ["less Sublime", "more Rebelution"].
 Use the fewest that do what they asked. Keep names as they said them, but fix ones that were clearly misheard.
