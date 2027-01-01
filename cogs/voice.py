@@ -502,7 +502,7 @@ class Voice(commands.Cog):
                 await interaction.send(embed=notice)
             elif name == 'leave':
                 await interaction.send("I don't leave when told by voice, so it can't happen by accident. "
-                                       "`/leave` sends me away, and I go by myself after 5 minutes without music or people.", ephemeral=True)
+                                       "`/leave` sends me away, and I go by myself after 30 minutes without music, or 5 without people.", ephemeral=True)
             elif name == 'taste':
                 await interaction.send("Everyone would see it here. Type `/mytaste`, and only you do.", ephemeral=True)
             elif name == 'help':

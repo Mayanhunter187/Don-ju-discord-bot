@@ -62,8 +62,8 @@ Only people in the bot's voice channel can change the music, with a button or a 
 the ones that only show something: `/queue`, `/playing`, `/stats`, `/cache`, `/mytaste`. Commands work in servers, not in
 direct messages.
 
-The bot leaves the voice channel after 5 minutes with nothing playing, or with nobody
-there even if something is.
+The bot leaves the voice channel after 30 minutes with nothing playing, or after 5 with
+nobody there, even if something is.
 
 ### An AI server (optional)
 

@@ -756,9 +756,20 @@ async def test_nothing_said_makes_it_leave(room):
     assert "don't leave" in await say(room, "Don'Ju, leave")
     assert room.guild.voice_client and room.player.current and not room.guild.voice_client.stopped
 
+@pytest.mark.parametrize('minutes, people, stays', [(6, True, True), (29, True, True), (31, True, False), (4, False, True), (6, False, False)])
+async def test_it_waits_longer_while_people_are_there(room, minutes, people, stays):
+    room.player.current = None
+    while not room.player.queue.empty():
+        room.player.queue.get_nowait()
+    if not people:
+        room.user.voice.channel.members.pop(0)
+    room.player.active_at = music.time.monotonic() - minutes * 60
+    await room.music.check_idle(room.player)
+    assert bool(room.guild.voice_client) == stays
+
 async def test_leaves_when_idle_or_alone(room, monkeypatch):
     members = room.user.voice.channel.members
-    old = music.time.monotonic() - music.IDLE_SECONDS - 1
+    old = music.time.monotonic() - music.QUIET_SECONDS - 1
 
     async def left():
         room.player.active_at = old

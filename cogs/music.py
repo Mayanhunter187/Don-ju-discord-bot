@@ -111,7 +111,8 @@ THIS_ARTIST = re.compile(r"them|him|her|(?:this|that)\W+(?:artist|band|singer|gu
 LIKE_THIS = re.compile(r"^(?:(?:songs?|tracks?|music|stuff)\W+)?like\W+(?=(?:this|that|it)\b)", re.IGNORECASE)  # "less songs like this"
 SINK_QUIET = 3  # seconds without new messages before the player card moves below them
 SINK_LATEST = 10  # but it doesn't wait longer than this
-IDLE_SECONDS = 300  # leave voice after this long with nothing playing, or with nobody there
+ALONE_SECONDS = 300  # leave voice after this long with nobody there
+QUIET_SECONDS = 1800  # and after this long with people there, but nothing playing
 IDLE_CHECK_SECONDS = 15
 TICK_TRIES = 5  # failures in a row before the progress bar stands still
 HISTORY_SONGS = 20  # how far /back goes
@@ -1467,8 +1468,8 @@ class Music(commands.Cog):
         playing = player.loading or not player.queue.empty() or (player.current and not player.paused)
         if playing and not alone:
             player.active_at = now
-        elif now - player.active_at > IDLE_SECONDS:
-            minutes = IDLE_SECONDS // 60
+        elif now - player.active_at > (wait := ALONE_SECONDS if alone else QUIET_SECONDS):
+            minutes = wait // 60
             await self.cleanup(player.guild, f"I left: nobody was here for {minutes} minutes." if alone
                                else f"I left after {minutes} minutes without music.")
 
