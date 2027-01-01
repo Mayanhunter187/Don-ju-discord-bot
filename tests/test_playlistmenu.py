@@ -103,10 +103,10 @@ async def test_opening_and_playing_one(trip):
     me = await Someone(trip).open()
     assert "Your server's playlists" in me.embed.description and me.labels() == ["Save what's on", "Make a new one"]
     await me.pick('roadtrip')
-    assert '20 songs  •  by Kai' in me.embed.description and '15. ' in me.embed.description and '16. ' not in me.embed.description
+    assert '20 songs  •  by Kai' in me.embed.description and '`15.` ' in me.embed.description and '`16.` ' not in me.embed.description
     assert me.labels() == ['Play', 'Shuffle play', 'Add this song', 'All playlists', 'Previous songs', 'Next songs']  # not theirs to change
     await me.press('Next songs')
-    assert '20. ' in me.embed.description and 'Page 2 of 2' in me.embed.description
+    assert '`20.` ' in me.embed.description and 'Page 2 of 2' in me.embed.description
     trip.player.radio = None
     trip.player.queue._queue.clear()
     await me.press('Play')
@@ -130,7 +130,7 @@ async def test_anyone_adds_the_song_that_is_on(trip):
     me = await Someone(trip).open()
     await me.pick('roadtrip')
     await me.press('Add this song')
-    assert kept(trip)[-1] == trip.player.current.data['id'] and 'Added **' in me.embed.description and '21. ' in me.embed.description
+    assert kept(trip)[-1] == trip.player.current.data['id'] and 'Added **' in me.embed.description and '`21.` ' in me.embed.description
     await me.press('Add this song')
     assert 'in it already' in me.told[-1] and len(kept(trip)) == 21
     trip.player.current = None
@@ -158,7 +158,7 @@ async def test_the_maker_removes_renames_and_deletes(trip):
     await kai.press('Never mind')
     await kai.press('Remove songs')
     await kai.pick('0', '1', '2', '3', '4')  # the whole second page
-    assert kept(trip) == [f't{i}' for i in range(15)] and 'Took out 5 songs' in kai.embed.description and '15. ' in kai.embed.description
+    assert kept(trip) == [f't{i}' for i in range(15)] and 'Took out 5 songs' in kai.embed.description and '`15.` ' in kai.embed.description
     await kai.press('Remove songs')
     await kai.pick(*map(str, range(15)))
     assert 'Delete the playlist instead' in kai.told[-1] and len(kept(trip)) == 15
@@ -312,7 +312,8 @@ async def test_the_queue_button_switches_the_card(trip):
     text = embed.description
     assert player.show_queue and '### ' in text and 'Queue' in text and '0:05 / 3:20' in text
     assert '`1.` ' in text and 'Wanted' in text and '`11.` ' in text and 'and 3 more in it' in text  # the radio's songs are listed too
-    assert [button.label for button in rows[0]] == ['Back to now playing', 'Pause', 'Skip', 'Shuffle']
+    assert [button.label for button in rows[0]] == ['Pause', 'Skip', 'Shuffle']
+    assert [button.label for button in rows[1]] == ['Back to now playing', 'Play or remove a song']
     assert panel(embed, *rows).to_components()
     player.say('Shuffled by someone')
     assert 'Shuffled by someone' in trip.music.player_card(player)[0].description

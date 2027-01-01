@@ -4,13 +4,12 @@ from discord import ui
 
 import radiomenu
 from phrases import MY_RADIO
-from style import card, err, escape, meta
+from style import MENU_SECONDS, card, err, escape, meta
 
 ARTISTS_SHOWN = 8
 SONGS_SHOWN = 8
 AVOIDED_SHOWN = 4
 SKIPPED_SHOWN = 5  # all of them fit in one menu, which holds 25
-MENU_SECONDS = 300
 STORE_DOWN = "I can't reach the place where I keep what people like. Try again in a moment."
 
 

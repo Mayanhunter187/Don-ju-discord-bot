@@ -2,6 +2,7 @@ import asyncio
 import json
 import types
 
+import discord
 import pytest
 
 import playercard
@@ -474,15 +475,15 @@ async def test_picking_from_the_menu_starts_it(on):
     async def join(interaction):
         return True
 
-    async def send(content, view=None, ephemeral=False):
-        sent.append((content, view, ephemeral))
+    async def send(content=None, embed=None, view=None, ephemeral=False):
+        sent.append((content or embed.description, view, ephemeral))
 
     on.music.queue_radio, on.music.join = queue_radio, join
     on.player.current.data['webpage_url'] = 'u'
     interaction = types.SimpleNamespace(guild=on.guild, user=on.user, response=types.SimpleNamespace(send_message=send))
     await music.Music.radio.callback(on.music, interaction)  # without a name
     [(content, menu, private)] = sent
-    assert '**Stick Figure** is on' in content and private and menu.to_components()
+    assert 'Stick Figure\nThis radio is on' in content and private and menu.to_components()
     menu.pick._values = ['0']
     await menu.pick.callback(interaction)
     menu.pick._values = [str(len(menu.offered) - 1)]
@@ -513,17 +514,16 @@ async def test_the_card_says_which_radio_is_on(on):
     on.player.radio.bias = {'Sublime': -1, 'KBong': 1}
     embed, rows = on.music.player_card(on.player)
     assert embed.description.endswith('\n---\n📻 **Radio:** Stick Figure  •  Less Sublime  •  More KBong')
-    assert names(rows) == ['back', 'pause', 'skip', 'stop', 'more', 'less', 'mood', 'radio', 'queue', 'playlists', 'options', 'endradio']
-    assert panel(embed, *rows).to_components() and [button.label for button in rows[1]] == ['More like this', 'Less like this', 'Change mood', 'Change radio']
+    assert names(rows) == ['back', 'pause', 'skip', 'more', 'less', 'queue', 'radio', 'playlists', 'options', 'stop']
+    assert panel(embed, *rows).to_components() and [button.label for button in rows[1]] == ['More like this', 'Less like this']
     on.player.radio = Radio({'song': 's', 'vibe': 'chill'}, '📻 Pearl Jam - Black (Official Audio)')
     assert on.music.player_card(on.player)[0].description.endswith('📻 **Radio:** songs like Pearl Jam - Black  •  🌊 Chill')
     on.player.radio = None
-    assert names(on.music.player_card(on.player)[1]) == ['back', 'pause', 'skip', 'stop', 'more', 'radio', 'queue', 'playlists', 'options']
+    assert names(on.music.player_card(on.player)[1]) == ['back', 'pause', 'skip', 'queue', 'radio', 'playlists', 'options', 'stop']
 
 async def pick_mood(on, interaction, vibe):
-    menu = playercard.MoodMenu(on.player.radio)
-    assert await menu.interaction_check(interaction)
-    await next(button for button in menu.children if button.vibe == vibe).callback(interaction)
+    menu = radiomenu.RadioMenu(on.music, 9)
+    await next(button for button in menu.children if getattr(button, 'vibe', None) == vibe).callback(interaction)
 
 def press_of(on, **response):
     """An interaction from the player card, and what was sent back."""
@@ -531,8 +531,8 @@ def press_of(on, **response):
     on.bot.active = asyncio.Event()
     on.bot.active.set()
 
-    async def reply(content=None, **kwargs):
-        sent.append(content)
+    async def reply(content=None, embed=None, **kwargs):
+        sent.append(content or embed.description)
 
     done = []
 
@@ -549,18 +549,41 @@ def press_of(on, **response):
 
 async def test_the_mood_menu_shows_the_mood_and_goes_away(on, monkeypatch):
     on.player.radio.recipe['vibe'] = 'old'
-    green = [button.label for button in playercard.MoodMenu(on.player.radio).children if button.style.name == 'success']
+    green = [button.label for button in radiomenu.RadioMenu(on.music, 9).children if getattr(button, 'style', None) == discord.ButtonStyle.green]
     assert green == ['Throwbacks']
     interaction, sent = press_of(on)
     await playercard.Control('mood').callback(interaction)
-    assert 'What mood' in sent[0] and 'Chill' in sent[0]
+    assert 'Set its mood' in sent[0] and 'Chill' in sent[0]  # from a card before the update
     playlists_of(monkeypatch, [])
     interaction, sent = press_of(on)
     await pick_mood(on, interaction, 'deep')
     assert sent[0] == 'deleted' and 'stays as it was' in sent[1] and on.player.radio.recipe['vibe'] == 'old'
     interaction, sent = press_of(on)
     on.user.voice = None
-    assert not await playercard.MoodMenu(on.player.radio).interaction_check(interaction) and 'Join my voice' in sent[0]
+    await pick_mood(on, interaction, 'deep')
+    assert len(sent) == 1 and 'Join my voice' in sent[0]
+
+async def test_the_radio_menu_stops_it_or_starts_one_like_the_song(on):
+    def labels():
+        menu = radiomenu.RadioMenu(on.music, 9)
+        assert menu.to_components()
+        return [item.label for item in menu.children if isinstance(item, discord.ui.Button)]
+
+    assert 'Stop the radio' in labels() and 'Songs like this one' not in labels()
+    interaction, sent = press_of(on)
+    await radiomenu.RadioMenu(on.music, 9).end.callback(interaction)
+    assert sent[0] == 'deleted' and not on.player.radio and '<@1>' in on.player.note[0]
+    assert labels() == ['Type an artist, song or genre', 'Songs like this one']
+    asked = []
+
+    async def more(music, press, what):
+        asked.append(what)
+
+    on.music.more = types.SimpleNamespace(callback=more)
+    await radiomenu.RadioMenu(on.music, 9).like.callback(press_of(on)[0])
+    assert asked == ['this']
+    on.player.current.data['is_live'] = True
+    assert labels() == ['Type an artist, song or genre']
 
 async def test_keep_playing_songs_like_this_starts_a_radio(on, monkeypatch):
     async def join(press):
@@ -572,7 +595,7 @@ async def test_keep_playing_songs_like_this_starts_a_radio(on, monkeypatch):
     on.player.current.data.update(id='now', title='Black', channel='Pearl Jam')
     on.player.current.webpage_url = 'https://www.youtube.com/watch?v=nownownowno'
     mix_of(monkeypatch, *(tune(f'm{i}', f'M{i}') for i in range(8)))
-    [keep, _] = on.music.player_card(on.player)[1][1]
+    [keep] = on.music.player_card(on.player)[1][1]
     assert keep.label == 'Keep playing songs like this'
     await keep.callback(press_of(on)[0])
     assert on.player.radio and on.queue()[:2] == ['m0', 'm1'] and 'More songs like this by <@1>' in on.player.note[0]
@@ -635,7 +658,7 @@ async def test_a_vibe_without_songs_changes_nothing(on, monkeypatch):
     on.player.radio = None
     interaction, sent = press_of(on)
     await playercard.Control('mood').callback(interaction)
-    assert 'no radio on' in sent[0]
+    assert 'Start a radio' in sent[0]
 
 async def test_what_a_vibe_looks_for(on, monkeypatch):
     def topics(recipe, name='📻 Lit'):
@@ -666,7 +689,7 @@ async def test_options_are_made_again_after_a_press(on):
     await playercard.Control('repeat', on.player).callback(interaction)
     assert on.player.repeat == 'song'
     labels = [item.label for item in views[0].walk_children() if getattr(item, 'label', None)]
-    assert 'Repeating song' in labels
+    assert 'Repeat: song' in labels
 
 async def test_the_last_vibe_picked_wins(on, monkeypatch):
     slow = asyncio.Event()

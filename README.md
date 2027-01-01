@@ -31,7 +31,7 @@ downloaded once and cached on disk, and the queue survives restarts.
 | `/remove <item>` | Remove songs from the queue, by number (`3`, `5-10`) or picked from the list, or a whole playlist or radio; if one of its songs is playing, that is skipped too. |
 | `/cache` | Show cache size and the largest cached songs |
 | `/sync` | Clear guild-specific commands (admin only) |
-| `/help` | List commands |
+| `/help` | The basics, and every command by topic |
 
 Anything up to 1.5 hours plays, so whole DJ sets do too; radios keep to songs of up to 10 minutes.
 Streams that are live on YouTube or Twitch play straight from there, sound only, until they end or someone
@@ -39,8 +39,9 @@ skips them; one that breaks off is joined again. Playlists have to be public or 
 a link to a song inside a playlist (`watch?v=...&list=...`) plays just that song.
 
 What's playing is one message, the player card, with buttons for most of the above; Options has the rest.
-Its buttons keep the music going with songs like the one that's on, or pick another radio. While one is on,
-Change mood makes it chill, upbeat, throwbacks or deep cuts, from playlists people made for that (`VIBES` in `radio.py`).
+It names the next 5 songs; Queue shows them all, and there you can play one now or remove some (`queuemenu.py`).
+Radio starts, changes or stops a radio, and sets its mood: chill, upbeat, throwbacks or deep cuts, from playlists
+people made for that (`VIBES` in `radio.py`). With nothing else waiting, one button keeps playing songs like this one.
 A new song gets a new one, and the old one is removed.
 
 A radio learns (`radio.py`): a song skipped in its first 30 seconds isn't played by a radio
@@ -202,6 +203,6 @@ The `.gif` ones are animated, for while people wait.
 
 ## Song details
 
-A song's card shows its artist, album, views, likes and so on from yt-dlp's
+A song's card shows its artist, album, views, likes, year and plays from yt-dlp's
 `info.json`, so the numbers are from when the song was downloaded. How often it was
 played is counted by `stats.py`, over both bots.

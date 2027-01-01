@@ -490,7 +490,7 @@ def test_fmt_count(number, text):
 def test_song_stats_on_a_card(songs):
     facts = {'id': 'a', 'view_count': 3_814_978, 'like_count': 29188, 'comment_count': 0, 'upload_date': '20190920',
              'channel': 'The Movement - Topic', 'by_voice': True}
-    assert music.song_stats(facts, 1) == '-# 3.8M views  •  29.2K likes  •  0 comments  •  2019  •  played 1 time'
+    assert music.song_stats(facts, 1) == '-# 3.8M views  •  29.2K likes  •  2019  •  played 1 time'
     assert music.artist_line(facts) == 'The Movement'
     # After a restart only the song's info.json has them, and it can't say who queued it
     (songs / 'a.info.json').write_text(json.dumps(facts | {'artists': ['A', 'B'], 'album': 'Set Sail', 'release_year': 2008}))

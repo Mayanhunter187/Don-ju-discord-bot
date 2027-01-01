@@ -32,7 +32,7 @@ import radiomenu
 import tastecard
 from radio import BATCH, FAMILIAR, LONGEST, LOW, POOL_MAX, RETRY_SECONDS, VIBES, Radio, Taste, about, artist_of, plain, vibe_named
 from stats import Stats
-from style import NO_MENTIONS, card, decorate, err, escape, icon, meta, panel, progress_bar, reply
+from style import MENU_SECONDS, NO_MENTIONS, card, decorate, err, escape, icon, meta, panel, progress_bar, reply
 
 log = logging.getLogger(__name__)
 
@@ -114,7 +114,10 @@ IDLE_SECONDS = 300  # leave voice after this long with nothing playing, or with 
 IDLE_CHECK_SECONDS = 15
 TICK_TRIES = 5  # failures in a row before the progress bar stands still
 HISTORY_SONGS = 20  # how far /back goes
-UP_NEXT_SHOWN = 15  # songs on the player card, and lines on the queue card
+CARD_SHOWN = 5  # waiting songs on the player card, so its buttons stay on a phone's screen
+CARD_TITLE = 38  # letters of their names, one line on a phone
+UP_NEXT_SHOWN = 15  # lines on the queue card
+TITLE_SHOWN = 55  # letters of a song's name in a list
 AFTER_STREAM = ", when you skip the stream or it ends"
 GROUP_SHOWN = 10  # songs of one radio or playlist, when the player card shows the queue
 QUEUE_TEXT = 3600  # a card holds 3900 characters, and a heading and footer go with this
@@ -489,7 +492,7 @@ def song_stats(song, plays):
     """Views, likes and so on as one small line. What YouTube doesn't say is left out."""
     facts = song_facts(song)
     parts = [f"{fmt_count(facts[key])} {name}" for name, key in (
-        ('views', 'view_count'), ('likes', 'like_count'), ('comments', 'comment_count'), ('subs', 'channel_follower_count'))
+        ('views', 'view_count'), ('likes', 'like_count'))
         if facts.get(key) is not None]
     year = str(facts.get('release_year') or facts.get('upload_date') or '')[:4]
     return meta(*parts, year, plays and f"played {plays} time{'s' if plays != 1 else ''}")
@@ -994,34 +997,46 @@ class MusicPlayer:
             with contextlib.suppress(discord.HTTPException):
                 await self.card.edit(view=panel(card('stop', "Not playing", why, meta("`/play` brings me back"))))
 
+def search_card(search, results):
+    """What a search found. The numbers are on the buttons under it."""
+    return card('search', "Pick a song", meta(f"Results for {escape(shorten(search, 200))}"), *(
+        f"`{i}.` **{link(shorten(tidy(song['title']), 80), song['url'])}**\n"
+        + meta(escape(shorten(song['channel'], 40)), song['length'], song['is_cached'] and "Starts at once")
+        for i, song in enumerate(results, 1)))
+
 class SearchButton(ui.Button):
-    def __init__(self, title, url, is_cached, cog, interaction_user, length=''):
-        # Cached songs are green, new downloads blue; labels hold 80 characters
-        style = discord.ButtonStyle.green if is_cached else discord.ButtonStyle.blurple
-        emoji = icon('cache' if is_cached else 'music')
-        super().__init__(style=style, label=shorten(tidy(title), 76 - len(length)) + (f" • {length}" if length else ''), emoji=emoji)
-        self.video_url = url
+    def __init__(self, number, song, cog, interaction_user):
+        super().__init__(style=discord.ButtonStyle.blurple, label=str(number), row=0)
+        self.video_url = song['url']
         self.cog = cog
         self.interaction_user = interaction_user
 
     async def callback(self, interaction: discord.Interaction):
         # Only the requester can click
         if interaction.user != self.interaction_user:
-            return await interaction.response.send_message("This search menu is not for you!", ephemeral=True)
+            return await interaction.response.send_message(err("This search menu is not for you!"), ephemeral=True)
+        self.view.stop()
         await interaction.response.defer()
         await self.cog.queue_song(interaction, self.video_url)
 
 class SearchView(ui.View):
-    def __init__(self, cog, interaction_user):
-        super().__init__(timeout=60)
-        self.cog = cog
+    def __init__(self, cog, interaction_user, results, message):
+        super().__init__(timeout=MENU_SECONDS)
         self.interaction_user = interaction_user
+        self.message = message
+        for number, song in enumerate(results, 1):
+            self.add_item(SearchButton(number, song, cog, interaction_user))
 
-    @ui.button(label="Cancel", style=discord.ButtonStyle.gray)
+    async def on_timeout(self):
+        with contextlib.suppress(discord.HTTPException):
+            await self.message.edit(embed=card('search', "This search has closed", "Use `/play` to search again."), view=None)
+
+    @ui.button(label="Cancel", style=discord.ButtonStyle.gray, row=1)
     async def cancel_button(self, interaction: discord.Interaction, button: ui.Button):
         # Only the requester can cancel
         if interaction.user != self.interaction_user:
             return await interaction.response.send_message(err("This search menu is not for you!"), ephemeral=True)
+        self.stop()
         # Remove the search menu; it may be gone already
         with contextlib.suppress(discord.NotFound):
             await interaction.response.defer()
@@ -1475,15 +1490,16 @@ class Music(commands.Cog):
         rows = player_rows(player, voice=bool(voice), listening=listening)
         note = player.note[0] if player.note and time.monotonic() - player.note[1] < NOTE_SECONDS else None
         note = note and f"-# {note}"
-        # Only what's different from usual; the buttons show the rest
+        # Only what's different from usual
         volume = round(player.volume / NORMAL_VOLUME * 100)
-        status = meta(volume != 100 and f"Volume {volume}%")
+        status = meta(volume != 100 and f"Volume {volume}%", player.repeat != 'off' and f"{icon('repeat')} Repeating {'this song' if player.repeat == 'song' else 'the queue'}",
+                      voice and not listening and f"{icon('mic_off')} Voice control is off")
         source = player.current
         if not source:
             if player.loading:
                 song = player.loading
-                return card('loading', link(song_name(song, 100), song.get('webpage_url')),
-                            meta("Getting it ready"), note, status, thumbnail=song.get('thumbnail')), rows
+                return card('loading', link(song_heading(song), song.get('webpage_url')), artist_line(song), note, status,
+                            label="Getting it ready", thumbnail=song.get('thumbnail')), rows
             return card('music', "Nothing is playing",
                         "Say **\"Don'Ju, play\"** and a song name, or use `/play`." if listening else "Add something with `/play`, or pick a radio below.",
                         note), rows
@@ -1496,7 +1512,7 @@ class Music(commands.Cog):
         if live:
             bar = f"🔴 **LIVE**  •  on here since <t:{int(time.time() - player.position())}:R>"
         if player.show_queue:
-            return self.queue_card(player, [bar, note]), rows
+            return self.queue_card(player, [bar, status, note]), rows
         waiting = player.queue._queue
         def asked(song):
             """Who asked for a song that goes before the radio's."""
@@ -1504,20 +1520,19 @@ class Music(commands.Cog):
                 return f" • **{escape(shorten(song['requested_by'], 20))}**"
             return ''
 
-        coming = [f"`{i}.` {escape(song_name(song, 60))}{' • `LIVE`' if song.get('is_live') else ''}{asked(song)}"
-                  for i, song in enumerate(itertools.islice(waiting, UP_NEXT_SHOWN), 1)]
+        coming = [f"`{i}.` {escape(song_name(song, CARD_TITLE))}{' • `LIVE`' if song.get('is_live') else ''}{asked(song)}"
+                  for i, song in enumerate(itertools.islice(waiting, CARD_SHOWN), 1)]
         if coming:
             more = len(waiting) - len(coming)
             coming = ["**Up next**" + (AFTER_STREAM if live else ''), *coming,
-                      meta(f"and {more} more" if more > 0 else "and more from the radio" if player.radio else None,
-                           listening and len(waiting) > 2 and f"Say \"skip song 2\" or \"skip songs 2 to {min(len(waiting), 5)}\"")]
-        below = [line for line in (bar, note, status, *(['---', *coming] if coming else []),
+                      meta(f"and {more} more in Queue" if more > 0 else "and more from the radio" if player.radio else None,
+                           listening and len(waiting) > 2 and "Say \"skip song 2\"")]
+        below = [line for line in (bar, status, note, *(['---', *coming] if coming else []),
                              *(['---', radio_line(player.radio)] if player.radio else [])) if line]
         queued = queued_by(source.data)
-        return card('pause' if player.paused else 'play', "Paused" if player.paused else "Now playing",
-                    f"**{link(song_heading(source.data), source.webpage_url)}**", artist_line(source.data),
+        return card('pause' if player.paused else 'play', link(song_heading(source.data), source.webpage_url), artist_line(source.data),
                     song_stats(source.data, self.stats.plays(source.data.get('id'))), queued and f"-# {queued}",
-                    below and '---', *below, image=source.thumbnail), rows
+                    below and '---', *below, label="Paused" if player.paused else "Now playing", image=source.thumbnail), rows
 
     async def queue_song(self, interaction: discord.Interaction, query: str, front=False, wanted=True):
         """Look a song up by URL and add it to the guild's queue. wanted: they chose this song."""
@@ -2060,9 +2075,8 @@ class Music(commands.Cog):
         player.add(songs)
         added = f"{len(songs)} of {total}" if total and total > len(songs) else str(len(songs))
         embed = card(kind, title, description, None if songs[0]['by_voice'] else meta(queued_by(songs[0])),
-                     meta("Keeps going until \"stop the radio\" or `/skip playlist`") if radio else
-                     meta(f"{added} song{'' if added == '1' else 's'} added"),
-                     meta(kind == 'playlist' and len(songs) == PLAYLIST_MAX_SONGS and f"Up to {PLAYLIST_MAX_SONGS} songs at a time",
+                     meta("It keeps going. Change or stop it with Radio on the player") if radio else
+                     meta(f"{added} song{'' if added == '1' else 's'} added", kind == 'playlist' and len(songs) == PLAYLIST_MAX_SONGS and f"Up to {PLAYLIST_MAX_SONGS} songs at a time",
                           skipped and f"Skipped {skipped} unavailable or over {MAX_LENGTH}"))
         await announce(interaction, embed)
 
@@ -2115,21 +2129,13 @@ class Music(commands.Cog):
             results = cached_first([{
                 'title': entry.get('title', 'Unknown Title'),
                 'url': entry.get('url', ''),
+                'channel': entry.get('channel') or entry.get('uploader') or '',
                 'length': "LIVE" if entry.get('live_status') == 'is_live' else fmt_duration(entry['duration']) if entry.get('duration') else '',
                 'is_cached': bool(entry.get('id')) and os.path.exists(info_file(entry['id'])),
             } for entry in entries[:5]])
 
-            # One button per row, so the results read top to bottom
-            view = SearchView(self, interaction.user)
-            for row, song in enumerate(results):
-                button = SearchButton(song['title'], song['url'], song['is_cached'], self, interaction.user, song['length'])
-                button.row = row
-                view.add_item(button)
-
-            results_embed = card('search', "Pick a song", f"Results for **{escape(shorten(search, 200))}**",
-                                 meta("Green ones are cached and start at once"),
-                                 thumbnail=entries[0].get('thumbnail'))
-            await scan_msg.edit(embed=results_embed, view=view)
+            view = SearchView(self, interaction.user, results, scan_msg)
+            await scan_msg.edit(embed=search_card(search, results), view=view)
 
         except Exception as e:
             error_embed = card('error', "Search failed", "Something went wrong. Try again in a moment.",
@@ -2306,6 +2312,21 @@ class Music(commands.Cog):
         self.changed(player)
         await reply(interaction, card(kind, f"{did} {len(songs)} songs" if len(songs) > 1 else f"{did} from the queue", *song_links(songs),
                                       meta(by(interaction, did), left(player), "`/undo` brings them back" if len(songs) > 1 else None)))
+
+    def waiting(self, guild_id):
+        """What the queue menu offers: (title, key) of everything /jump takes, and (title, song) of each song."""
+        player = self.players.get(guild_id)
+        songs = list(player.queue._queue) if player else []
+        return queue_choices(songs), [(f"{i}. {song_name(song, 90)}", song) for i, song in enumerate(songs, 1)]
+
+    async def remove_songs(self, interaction, songs):
+        """Take out exactly these songs, if they still wait."""
+        player = self.players.get(interaction.guild.id)
+        picked = {id(song) for song in songs}
+        songs = [song for song in player.queue._queue if id(song) in picked] if player else []
+        if not songs:
+            return await interaction.response.send_message(err("That isn't in the queue anymore."), ephemeral=True)
+        await self.take_out(interaction, player, songs, 'remove', "Removed")
 
     def drop(self, player, songs):
         """Take songs out of the queue."""
@@ -2582,26 +2603,29 @@ class Music(commands.Cog):
         total_duration = 0
         if current:
             total_duration += max((current.duration or 0) - player.position(), 0)
-            title = link(song_name(current.data, 60), current.webpage_url)
-            fmt += f"{icon('play')} **{title}** • `{length_of(current.data)}`\n"
+            title = link(song_name(current.data, TITLE_SHOWN), current.webpage_url)
+            fmt += f"{icon('pause' if player.paused else 'play')} **{title}** • `{length_of(current.data)}`\n"
             if current.data.get('group'):
                 fmt += f"-# From {decorate(current.data.get('group_name') or 'a playlist')}\n"
-            fmt += ''.join(f"{line}\n" for line in lines or () if line) + "\n"
+            fmt += ''.join(f"{line}\n" for line in lines or () if line)
 
         if upcoming:
+            fmt += '---\n' if current else ''
             fmt += f"**Up next**{AFTER_STREAM if current and current.data.get('is_live') else ''}\n"
         total_duration += sum(song.get('duration') or 0 for song in upcoming)
         # The numbers count songs, as on the player card, so a playlist or radio has several
         items = queue_items(upcoming)
         shown = 0
         for i, item in enumerate(items):
-            title = link(song_name(item[0], 60), item[0].get('webpage_url'))
+            title = escape(song_name(item[0], TITLE_SHOWN))
             number = f"{shown + 1}-{shown + len(item)}" if len(item) > 1 else f"{shown + 1}."
             if item[0].get('group'):
                 length = fmt_duration(sum(song.get('duration') or 0 for song in item))
-                line = f"`{number}` **{decorate(item_title(item))}** • `{length}`\n"
-                if lines is not None and len(item) > 1:
-                    line += ''.join(f"`{n}.` {escape(song_name(song, 60))} • `{length_of(song)}`\n" for n, song in enumerate(item[:GROUP_SHOWN], shown + 1))
+                line = f"**{decorate(item_title(item))}** • `{length}`\n"
+                if lines is None or len(item) == 1:
+                    line = f"`{number}` {line}"
+                if lines is not None and len(item) > 1:  # its songs have the numbers
+                    line += ''.join(f"`{n}.` {escape(song_name(song, TITLE_SHOWN))} • `{length_of(song)}`\n" for n, song in enumerate(item[:GROUP_SHOWN], shown + 1))
                     line += f"-# and {len(item) - GROUP_SHOWN} more in it\n" if len(item) > GROUP_SHOWN else ''
                 else:
                     line += f"-# Next: {title}\n"
@@ -2620,7 +2644,7 @@ class Music(commands.Cog):
         if total_duration > 0:
             mins, secs = divmod(int(total_duration), 60)
             time_str = f"{mins // 60}h {mins % 60}m" if mins >= 60 else f"{mins}m {secs}s"
-        return card('queue', "Queue", fmt,
+        return card('queue', "Queue", fmt + '---',
                     meta(f"{total_tracks} song{'s' if total_tracks != 1 else ''}", time_str and f"{time_str} {'without the live streams' if streams else 'left'}",
                          player.radio and "The radio keeps adding more"))
 

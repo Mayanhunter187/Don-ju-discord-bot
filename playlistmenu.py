@@ -8,13 +8,13 @@ import logging
 import discord
 from discord import ui
 
-from cogs.music import link, shorten, song_name
+from cogs.music import TITLE_SHOWN, link, shorten, song_name
 from radio import plain
-from style import card, err, escape, icon
+from style import MENU_SECONDS, card, err, escape, icon
 
 log = logging.getLogger(__name__)
 
-MENU_SECONDS = 600
+LISTED = 10  # playlists named on the card
 PAGE = 15  # songs; a card has room for about 20 of the longest titles
 OPTIONS_MAX = 25  # Discord's limit
 STORE_DOWN = "I can't reach the place where playlists are kept. Try again in a moment."
@@ -85,9 +85,12 @@ class Lists(Page):
     """All the playlists, and ways to make one."""
     def __init__(self, library, lists, note=None):
         text = "Pick one to play it or change it." if lists else "None yet. Save what's on now, or let me make one."
-        super().__init__(library, card('playlist', "Your server's playlists", note, text))
+        names = sorted(lists.items())
+        super().__init__(library, card('playlist', "Your server's playlists", note, text, *(
+            f"• **{escape(saved['name'])}**  •  {count(saved['songs'])}" for _, saved in names[:LISTED]),
+            len(names) > LISTED and f"-# and {len(names) - LISTED} more in the list"))
         options = [discord.SelectOption(label=saved['name'], value=key, description=f"{count(saved['songs'])}, by {shorten(saved['by_name'], 32)}")
-                   for key, saved in sorted(lists.items())]
+                   for key, saved in names]
         for at in range(0, len(options), OPTIONS_MAX):
             self.add_item(Pick(self.open, options[at:at + OPTIONS_MAX], "More playlists" if at else "Pick a playlist"))
         self.add_item(Press("Save what's on", self.ask_save, icon('added'), row=4))
@@ -131,7 +134,7 @@ class One(Page):
         start = at * PAGE
         super().__init__(library, card(
             'playlist', escape(saved['name']), note, f"-# {count(songs)}  •  by {escape(shorten(saved['by_name'], 32))}",
-            *[f"{i}. {link(song_name(song), song.get('webpage_url'))}" for i, song in enumerate(songs[start:start + PAGE], start + 1)],
+            *[f"`{i}.` {link(song_name(song, TITLE_SHOWN), song.get('webpage_url'))}" for i, song in enumerate(songs[start:start + PAGE], start + 1)],
             pages > 1 and f"-# Page {at + 1} of {pages}"))
         self.key, self.saved, self.mine, self.at = key, saved, mine, at
         self.add_item(Press("Play", self.play, icon('play'), row=0, style=discord.ButtonStyle.green))

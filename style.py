@@ -24,15 +24,17 @@ LOOK = {
     'added': ('➕', TEAL), 'done': ('✅', TEAL), 'radio': ('📻', TEAL), 'playlist': ('📃', TEAL),
     'queue': ('📜', BLUE), 'search': ('🔍', BLUE), 'cache': ('💾', BLUE), 'help': ('❔', BLUE),
     'pause': ('⏸️', GREY), 'back': ('⏮️', AMBER), 'shuffle': ('🔀', BLUE), 'repeat': ('🔁', BLUE),
-    'louder': ('🔊', BLUE), 'quieter': ('🔉', BLUE), 'undo': ('↩️', TEAL),
+    'options': ('⚙️', GREY), 'louder': ('🔊', BLUE), 'quieter': ('🔉', BLUE), 'undo': ('↩️', TEAL),
     'skip': ('⏭️', AMBER), 'remove': ('🗑️', AMBER), 'stop': ('⏹️', RED), 'error': ('❌', RED), 'mic_off': ('🔇', GREY),
     # Animated, for while people wait
     'searching': ('🔍', BLUE), 'tuning': ('📻', TEAL), 'loading': ('🎶', VIOLET),
     'bar_start': ('▬', None), 'bar_full': ('▬', None), 'bar_knob': ('🔘', None),
     'bar_empty': ('▬', None), 'bar_end': ('▬', None),
 }
-BAR_LENGTH = 12
+BAR_LENGTH = 9  # with the time after it, this fits on one line on a phone
+MENU_SECONDS = 14 * 60  # Discord lets a private menu change for 15 minutes
 PANEL_TEXT = 3900  # Discord allows 4000 characters of text on a panel
+COVER = "The song's cover"  # for screen readers
 # Unlike a card, a panel notifies the people it mentions
 NO_MENTIONS = discord.AllowedMentions.none()
 
@@ -65,9 +67,13 @@ def meta(*parts):
     shown = [str(part) for part in parts if part]
     return f"-# {'  •  '.join(shown)}" if shown else ''
 
-def card(name, heading, *lines, thumbnail=None, image=None):
-    """A message card: icon and heading, then the lines that aren't empty."""
-    text = '\n'.join([f"### {icon(name)} {heading}", *(line for line in lines if line)])
+def card(name, heading, *lines, label=None, thumbnail=None, image=None):
+    """A message card: icon and heading, then the lines that aren't empty.
+
+    label: a small line above the heading, with the icon, for when the heading is a song.
+    """
+    top = [f"-# {icon(name)} {label}", f"### {heading}"] if label else [f"### {icon(name)} {heading}"]
+    text = '\n'.join([*top, *(line for line in lines if line)])
     embed = discord.Embed(description=text, color=LOOK[name][1])
     if thumbnail:
         embed.set_thumbnail(url=thumbnail)
@@ -83,9 +89,9 @@ def panel(embed, *rows):
     first, *others = text.split('\n---\n')
     first = ui.TextDisplay(first)
     box = ui.Container(accent_colour=embed.colour)
-    box.add_item(ui.Section(first, accessory=ui.Thumbnail(embed.thumbnail.url)) if embed.thumbnail.url else first)
+    box.add_item(ui.Section(first, accessory=ui.Thumbnail(embed.thumbnail.url, description=COVER)) if embed.thumbnail.url else first)
     if embed.image.url:
-        box.add_item(ui.MediaGallery(discord.MediaGalleryItem(embed.image.url)))
+        box.add_item(ui.MediaGallery(discord.MediaGalleryItem(embed.image.url, description=COVER)))
     for other in others:
         box.add_item(ui.Separator())
         box.add_item(ui.TextDisplay(other))
