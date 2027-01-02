@@ -36,10 +36,33 @@ async def test_played_songs_stay_in_the_chat(room):  # noqa: F811
 
 async def test_a_full_log_starts_another(room):  # noqa: F811
     for number in range(played.LOG_SONGS + 1):
-        finish(room, 'same' if number < 2 else f's{number}')  # Discord refuses a button that's there twice
+        finish(room, 'same' if number < 2 else f's{number}')
         await room.player.show_card(repost=True)
     first, second = logs(room)
     assert first.text.count('Song ') == played.LOG_SONGS and second.text.count('Song ') == 1
+
+async def test_the_log_is_short(room):  # noqa: F811
+    for song_id, by in (('a', None), ('b', "Skipped by **Me**"), ('a', None)):
+        finish(room, song_id, by=by, group='g', group_name='📻 Fred | Live')
+    finish(room, 'c', requested_by='Kaiser')
+    title, radio, asked, row = played.log_panel(room.player.to_log).to_components()[0]['components']
+    lines = radio['content'].split('\n')
+    assert len(lines) == 5 and lines[0].endswith('Fred | Live') and lines[3] == '-# ↳ Skipped by **Me** at 0:45'  # the radio once
+    assert asked['content'].startswith('-# Queued by **Kaiser**\n')
+    [menu] = row['components']
+    assert [option['value'] for option in menu['options']] == ['c', 'b', 'a']  # Discord refuses one that's there twice
+
+async def test_leaving_does_not_try_the_next_song(room):  # noqa: F811
+    player, seen = room.player, []
+    player.task = asyncio.create_task(asyncio.sleep(60))
+
+    async def disconnect(force):
+        await asyncio.sleep(0)
+        seen.append(player.task.cancelled())
+
+    room.guild.voice_client.disconnect = disconnect
+    await room.music.cleanup(room.guild, "Bye")
+    assert seen == [True]
 
 async def test_the_loop_logs_who_skipped(room, monkeypatch):  # noqa: F811
     def ended(player, n):
@@ -52,7 +75,7 @@ async def test_the_loop_logs_who_skipped(room, monkeypatch):  # noqa: F811
     a, b = log.text.split('Song b')
     assert 'Song a' in a and 'Skipped by **Me**' in a and 'Skipped' not in b
 
-def pressed(room, message, custom_id, kind=2, values=()):  # noqa: F811
+def pressed(room, message, custom_id, kind, values):  # noqa: F811
     """What Discord sends for a press on a message."""
     told = []
 
@@ -75,8 +98,8 @@ async def press(room, song_id):  # noqa: F811
     [log] = logs(room)
     store = ViewStore(SimpleNamespace())
     store.add_dynamic_items(played.MoreLike)
-    interaction, told = pressed(room, log, f'don-ju:like:0:{song_id}')
-    store.dispatch_view(2, interaction.data['custom_id'], interaction)
+    interaction, told = pressed(room, log, 'don-ju:more-like', 3, [song_id])
+    store.dispatch_view(3, interaction.data['custom_id'], interaction)
     for _ in range(50):
         await asyncio.sleep(0.01)
     return told

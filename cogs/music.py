@@ -1020,7 +1020,8 @@ class MusicPlayer:
 
     def add_to_log(self, song, lasted):
         item = played.entry(song, queued_by(song), self.cut and f"{self.ended_by or 'Stopped'} at {fmt_duration(lasted)}")
-        item |= {'line': f"**{link(song_name(song), song.get('webpage_url'))}**"}
+        name = song_name(song, 60)  # fits on one line
+        item |= {'name': name, 'line': f"**{link(name, song.get('webpage_url'))}**"}
         self.to_log = [*self.to_log, item][-played.LOG_SONGS:]
 
     async def write_log(self):
@@ -1518,6 +1519,8 @@ class Music(commands.Cog):
             self.left_queues[guild.id] = [trim_song(song) for song in [*songs, *player.queue._queue]], player.radio
             player.radio = None
             log.info(f"Leaving {guild.name}")
+            if player.task:
+                player.task.cancel()  # or it tries the next song while the bot leaves
         if guild.voice_client:
             await guild.voice_client.disconnect(force=True)
         if player:
@@ -2202,7 +2205,7 @@ class Music(commands.Cog):
         player.add(songs)
         added = f"{len(songs)} of {total}" if total and total > len(songs) else str(len(songs))
         embed = card(kind, title, description, None if songs[0]['by_voice'] else meta(queued_by(songs[0])),
-                     meta("It keeps going. Change or stop it with Radio on the player") if radio else
+                     meta("It keeps going. Change or stop it with Edit radio on the player") if radio else
                      meta(f"{added} song{'' if added == '1' else 's'} added", kind == 'playlist' and len(songs) == PLAYLIST_MAX_SONGS and f"Up to {PLAYLIST_MAX_SONGS} songs at a time",
                           skipped and f"Skipped {skipped} unavailable or over {MAX_LENGTH}"))
         await announce(interaction, embed)

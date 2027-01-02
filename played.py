@@ -1,12 +1,14 @@
-"""The log of played songs in the chat, above the player card, with buttons to hear more like one."""
+"""The log of played songs in the chat, above the player card, with a menu to hear more like one."""
 import time
+from itertools import groupby
 
+import discord
 from discord import ui
 
 from pressed import Press, outside, run, tell
 from style import LOOK, decorate, icon, meta
 
-LOG_SONGS = 5  # on one message; then it starts another
+LOG_SONGS = 10  # on one message; then it starts another
 
 
 def entry(song, queued, ended=None):
@@ -36,31 +38,36 @@ async def press(interaction, name, action):
     await run(interaction, made, name, work)
 
 
-class MoreLike(ui.DynamicItem[ui.Button], template=r'don-ju:like:\d+:(?P<song>[\w-]+)'):
-    """Steers the radio towards a song in the log, or starts one. The song is in the button's id, so it works after a restart."""
+class MoreLike(ui.DynamicItem[ui.Select], template=r'don-ju:more-like'):
+    """Steers the radio towards a song in the log, or starts one. The songs are in the menu itself, so it works after a restart."""
 
-    def __init__(self, song_id, place=0):
-        super().__init__(ui.Button(label="More like this", emoji=icon('radio'), custom_id=f'don-ju:like:{place}:{song_id}'))
-        self.song_id = song_id
+    def __init__(self, songs=()):
+        names = {song['id']: name for song, name in songs}  # Discord refuses a song that's there twice
+        super().__init__(ui.Select(custom_id='don-ju:more-like', placeholder="More like...", options=[
+            discord.SelectOption(label=name, value=song_id, emoji=icon('radio')) for song_id, name in reversed(names.items())]))
 
     @classmethod
     async def from_custom_id(cls, interaction, item, match):
-        return cls(match['song'])
+        return cls()
 
     async def interaction_check(self, interaction):
         return await allowed(interaction)
 
     async def callback(self, interaction):
-        await press(interaction, 'like', lambda music, made: music.more_like(made, self.song_id))
+        [song_id] = interaction.data['values']
+        await press(interaction, 'like', lambda music, made: music.more_like(made, song_id))
 
 
 def log_panel(entries):
-    """The songs, the last one at the bottom."""
+    """The songs, the last one at the bottom. Where they came from is said once, above the ones it goes for."""
     box = ui.Container(accent_colour=LOOK['music'][1])
     box.add_item(ui.TextDisplay(f"### {icon('music')} Played"))
-    for place, item in enumerate(entries):
-        about = meta(f"<t:{item['at']}:t>", item['from'], item['ended'])
-        box.add_item(ui.Section(ui.TextDisplay(f"{item['line']}\n{about}"), accessory=MoreLike(item['song']['id'], place)))
+    for source, songs in groupby(entries, key=lambda item: item['from']):
+        lines = [meta(source)]
+        for item in songs:
+            lines += [f"<t:{item['at']}:t> {item['line']}", meta(item['ended'] and f"↳ {item['ended']}")]
+        box.add_item(ui.TextDisplay('\n'.join(line for line in lines if line)))
+    box.add_item(ui.ActionRow(MoreLike([(item['song'], item['name']) for item in entries])))
     view = ui.LayoutView(timeout=None)
     view.add_item(box)
     view.stop()  # MoreLike answers, as in style.panel

@@ -52,7 +52,8 @@ def err(text):
 
 def escape(text):
     """Show a title as it is: no bold, links or anything else from the stars and brackets in it."""
-    return re.sub(r'([\\*_~`|\[\]])', r'\\\1', text)
+    # Discord shows the backslash before a single | in a link; only || means something
+    return re.sub(r'([\\*_~`\[\]]|\|(?=\|))', r'\\\1', text)
 
 NOISE = re.compile(r"\s*[(\[](?:(?:the|official|music|lyrics?|audio|video|visuali[sz]er|hd|hq|4k|uhd|full|m/?v|remastered|version|explicit|clip|\d{4})\W*)+[)\]]",
                    re.IGNORECASE)
