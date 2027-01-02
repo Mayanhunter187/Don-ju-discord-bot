@@ -1,20 +1,19 @@
 """The log of played songs in the chat, above the player card, with a menu to hear more like one."""
-import time
-from itertools import groupby
-
 import discord
 from discord import ui
 
 from pressed import Press, outside, run, tell
-from style import LOOK, decorate, icon, meta
+from style import COVER, LOOK, decorate, icon, meta
 
-LOG_SONGS = 10  # on one message; then it starts another
+LOG_SONGS = 5  # on one message; then it starts another
 
 
-def entry(song, queued, ended=None):
-    """What the log keeps of a song. queued: who asked for it. ended: who cut it short, and where."""
-    return {'song': song, 'ended': ended, 'at': int(time.time()),
-            'from': decorate(song['group_name']) if song.get('group_name') else queued}
+def entry(song, name, lines, queued, ended=None):
+    """What the log keeps of a song. lines: its title and artist as on the other cards. queued: who asked for it. ended: who cut it short."""
+    group = song.get('group_name') or ''
+    source = f"{icon('radio')} From the radio" if group.startswith('📻') else decorate(group) if group else queued
+    text = '\n'.join(line for line in (*lines, meta(source, ended)) if line)  # not every song has an artist
+    return {'id': song['id'], 'name': name, 'cover': song.get('thumbnail'), 'text': text}
 
 
 async def allowed(interaction):
@@ -42,8 +41,8 @@ class MoreLike(ui.DynamicItem[ui.Select], template=r'don-ju:more-like'):
     """Steers the radio towards a song in the log, or starts one. The songs are in the menu itself, so it works after a restart."""
 
     def __init__(self, songs=()):
-        names = {song['id']: name for song, name in songs}  # Discord refuses a song that's there twice
-        super().__init__(ui.Select(custom_id='don-ju:more-like', placeholder="More like...", options=[
+        names = {song['id']: song['name'] for song in songs}  # Discord refuses a song that's there twice
+        super().__init__(ui.Select(custom_id='don-ju:more-like', placeholder="Pick a song to hear more like it", options=[
             discord.SelectOption(label=name, value=song_id, emoji=icon('radio')) for song_id, name in reversed(names.items())]))
 
     @classmethod
@@ -59,15 +58,13 @@ class MoreLike(ui.DynamicItem[ui.Select], template=r'don-ju:more-like'):
 
 
 def log_panel(entries):
-    """The songs, the last one at the bottom. Where they came from is said once, above the ones it goes for."""
+    """The songs, the last one at the bottom. Each looks like the card that says a song is playing."""
     box = ui.Container(accent_colour=LOOK['music'][1])
     box.add_item(ui.TextDisplay(f"### {icon('music')} Played"))
-    for source, songs in groupby(entries, key=lambda item: item['from']):
-        lines = [meta(source)]
-        for item in songs:
-            lines += [f"<t:{item['at']}:t> {item['line']}", meta(item['ended'] and f"↳ {item['ended']}")]
-        box.add_item(ui.TextDisplay('\n'.join(line for line in lines if line)))
-    box.add_item(ui.ActionRow(MoreLike([(item['song'], item['name']) for item in entries])))
+    for item in entries:
+        text = ui.TextDisplay(item['text'])
+        box.add_item(ui.Section(text, accessory=ui.Thumbnail(item['cover'], description=COVER)) if item['cover'] else text)
+    box.add_item(ui.ActionRow(MoreLike(entries)))
     view = ui.LayoutView(timeout=None)
     view.add_item(box)
     view.stop()  # MoreLike answers, as in style.panel

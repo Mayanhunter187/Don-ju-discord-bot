@@ -1019,9 +1019,9 @@ class MusicPlayer:
         self.music.save_state()
 
     def add_to_log(self, song, lasted):
-        item = played.entry(song, queued_by(song), self.cut and f"{self.ended_by or 'Stopped'} at {fmt_duration(lasted)}")
-        name = song_name(song, 60)  # fits on one line
-        item |= {'name': name, 'line': f"**{link(name, song.get('webpage_url'))}**"}
+        lines = f"**{link(song_heading(song, 60), song.get('webpage_url'))}**", artist_line(song)
+        item = played.entry(song, song_name(song), lines, queued_by({**song, 'by_voice': False}),
+                            self.cut and f"{self.ended_by or 'Stopped'} at {fmt_duration(lasted)}")
         self.to_log = [*self.to_log, item][-played.LOG_SONGS:]
 
     async def write_log(self):

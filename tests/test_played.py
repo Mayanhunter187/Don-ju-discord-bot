@@ -27,7 +27,7 @@ async def test_played_songs_stay_in_the_chat(room):  # noqa: F811
     [log] = logs(room)  # one message while nobody chats
     assert room.channel.messages == [log, room.player.card]
     assert 'Song a' in log.text and 'Queued by **Kaiser**' in log.text and log.text.index('Song a') < log.text.index('Song b')
-    assert 'Reggae' in log.text and 'Skipped by **Me** at 0:45' in log.text
+    assert 'From the radio' in log.text and 'Skipped by **Me** at 0:45' in log.text
 
     await room.channel.send('chat')  # what people said stays between the songs
     finish(room, 'c')
@@ -41,14 +41,16 @@ async def test_a_full_log_starts_another(room):  # noqa: F811
     first, second = logs(room)
     assert first.text.count('Song ') == played.LOG_SONGS and second.text.count('Song ') == 1
 
-async def test_the_log_is_short(room):  # noqa: F811
+async def test_the_log_looks_like_the_other_cards(room):  # noqa: F811
     for song_id, by in (('a', None), ('b', "Skipped by **Me**"), ('a', None)):
-        finish(room, song_id, by=by, group='g', group_name='📻 Fred | Live')
-    finish(room, 'c', requested_by='Kaiser')
-    title, radio, asked, row = played.log_panel(room.player.to_log).to_components()[0]['components']
-    lines = radio['content'].split('\n')
-    assert len(lines) == 5 and lines[0].endswith('Fred | Live') and lines[3] == '-# ↳ Skipped by **Me** at 0:45'  # the radio once
-    assert asked['content'].startswith('-# Queued by **Kaiser**\n')
+        finish(room, song_id, by=by, group='g', group_name='📻 Fred | Live', channel='Fred', thumbnail='https://x/a.jpg')
+    finish(room, 'c', requested_by='Kaiser', by_voice=True, thumbnail=None)
+    title, *songs, last, row = played.log_panel(room.player.to_log).to_components()[0]['components']
+    assert [part['accessory']['media']['url'] for part in songs] == ['https://x/a.jpg'] * 3
+    heading, artist, small = songs[1]['components'][0]['content'].split('\n')
+    assert heading.startswith('**[Song b](') and artist == 'Fred'
+    assert small.startswith('-# ') and small.endswith('From the radio  •  Skipped by **Me** at 0:45')
+    assert last['content'].endswith('-# Queued by **Kaiser**')  # a song without a cover
     [menu] = row['components']
     assert [option['value'] for option in menu['options']] == ['c', 'b', 'a']  # Discord refuses one that's there twice
 
