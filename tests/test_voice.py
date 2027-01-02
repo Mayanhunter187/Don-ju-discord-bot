@@ -455,10 +455,6 @@ class Channel:
     def __init__(self):
         self.messages = []
 
-    @property
-    def last_message_id(self):
-        return self.messages[-1].id if self.messages else None
-
     async def send(self, content=None, *, embed=None, view=None, delete_after=None, allowed_mentions=None):
         if view:
             view.to_components()  # fails when Discord wouldn't take it
@@ -1346,3 +1342,15 @@ async def test_a_voice_search_gets_a_whole_set_only_if_it_sounds_like_one(search
     cog = SimpleNamespace(queue_song=queue_song)
     await music.Music.play_first(cog, SimpleNamespace(edit_original_response=ignore), search)
     assert queued == [expected]
+
+async def test_leaving_does_not_try_the_next_song(room):
+    player, seen = room.player, []
+    player.task = asyncio.create_task(asyncio.sleep(60))
+
+    async def disconnect(force):
+        await asyncio.sleep(0)
+        seen.append(player.task.cancelled())
+
+    room.guild.voice_client.disconnect = disconnect
+    await room.music.cleanup(room.guild, "Bye")
+    assert seen == [True]

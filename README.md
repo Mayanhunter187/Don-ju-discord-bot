@@ -45,10 +45,6 @@ Radio starts, changes or stops a radio, and sets its mood: chill, upbeat, throwb
 people made for that (`VIBES` in `radio.py`). With nothing else waiting, one button keeps playing songs like this one.
 A new song gets a new one, and the old one is removed.
 
-Songs that were played stay in the chat, in a **Played** message above the player card
-(`played.py`): who queued each one, who skipped it, and a menu to steer the radio
-towards it (or start one).
-
 "More Sublime" mixes them into the radio, "less Sublime" means one now and then, and "no more
 Sublime" leaves them off.
 
