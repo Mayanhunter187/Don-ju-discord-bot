@@ -33,7 +33,7 @@ def search_of(radio):
     """What starts this radio again, as it's kept in Taste.radios."""
     if song := radio.recipe.get('song'):
         return f"https://www.youtube.com/watch?v={song}"
-    return radio.recipe.get('genre') or ' and '.join(radio.recipe.get('artists') or [])
+    return radio.recipe.get('genre') or ' and '.join(radio.recipe.get('artists') or []) or radio.recipe.get('topic', '')
 
 
 def offered(music, guild_id):
@@ -127,12 +127,17 @@ class RadioMenu(Menu):
         await act(interaction, 'endradio', lambda music, press: music.skip.callback(music, press, 'radio'))
 
 
+def radio_name(radio):
+    """What the radio is about, and what people added to it."""
+    return ' + '.join([tidy(radio.name.removeprefix('📻 ')), *(more['name'] for more in radio.recipe.get('added', []))])
+
+
 def menu_card(music, guild_id):
     player = music.players.get(guild_id)
     if not (player and player.radio):
         return card('radio', "Start a radio", "It keeps adding songs until you stop it.")
     radio = player.radio
-    name = escape(tidy(radio.name.removeprefix('📻 ')))
+    name = escape(radio_name(radio))
     return card('radio', "Edit radio", f"Playing now: **{'songs like ' if 'song' in radio.recipe else ''}{name}**",
                 "Pick a mood for it, or switch to something else. It changes for everyone listening.",
                 meta(*(f"{'More' if way > 0 else 'No' if way <= -1 else 'Less'} {escape(artist)}" for artist, way in radio.bias.items())))

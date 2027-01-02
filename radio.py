@@ -21,7 +21,8 @@ RADIOS_KEPT = 8
 RETRY_SECONDS = 60  # after YouTube gave nothing
 LONGEST = 600  # seconds; longer ones, like whole sets, only play when someone asks
 ARTISTS_KEPT = 200
-SONG_KEYS = ('id', 'title', 'webpage_url', 'duration', 'channel')
+SONG_KEYS = ('id', 'title', 'webpage_url', 'duration', 'channel', 'via')  # via: what people added to the radio that it came with
+ADDED_MAX = 3  # things people added to a radio that it keeps playing
 FAMILIAR = 4  # songs they know to each new one, on someone's own radio
 APART = 20  # songs before one they know may come again there
 
@@ -162,6 +163,20 @@ class Radio:
         self.filling = False
         self.retry_at = 0
         self.turning = None  # the last vibe someone picked, while it's looked up
+
+    def mix_in(self, name, recipe):
+        """From now on it also looks for these. Not if that's what it's about already."""
+        mine = self.recipe
+        if (recipe.get('genre') and recipe['genre'] == mine.get('genre')) or (
+                recipe.get('artists') and {plain(artist) for artist in recipe['artists']} <= {plain(artist) for artist in mine.get('artists', [])}):
+            return
+        others = [other for other in mine.get('added', []) if plain(other['name']) != plain(name)]
+        self.recipe = mine | {'added': [*others, {'name': name, 'recipe': recipe}][-ADDED_MAX:]}
+
+    def leave_out(self, name):
+        """Takes something people added off again, and its songs that wait."""
+        self.recipe = self.recipe | {'added': [other for other in self.recipe.get('added', []) if other['name'] != name]}
+        self.pool = [song for song in self.pool if song.get('via') != name]
 
     def to_dict(self):
         return {key: getattr(self, key) for key in self.SAVED}

@@ -32,6 +32,7 @@ from playercard import PlayerButtons, player_rows
 import played
 import radiomenu
 import tastecard
+from radiomenu import radio_name
 from radio import BATCH, FAMILIAR, FEWER, LONGEST, LOW, POOL_MAX, RETRY_SECONDS, VIBES, Radio, Taste, about, artist_of, plain, vibe_named
 from stats import Stats
 from style import MENU_SECONDS, NO_MENTIONS, card, decorate, err, escape, icon, meta, panel, progress_bar, reply, tidy
@@ -61,6 +62,7 @@ PLAYLIST_TRIES = 3
 PLAYLIST_FOUND_MIN = 3
 # A genre radio starts from this many hour-long mixes of it: what YouTube puts next
 # to those stays in the genre, next to a hit it drifts off to other hits
+SETS_MIN = 4  # long videos with a name in their title before it's a kind of set, not one of them
 GENRE_SEEDS = 4
 GENRE_MIX_SECONDS = 20 * 60
 GENRE_SONGS_PER_CHANNEL = 2
@@ -323,6 +325,11 @@ def playable(entry):
     """Long enough to be a song, and short enough for a radio."""
     return bool(entry.get('id')) and RADIO_MIN_SECONDS <= (entry.get('duration') or 0) <= LONGEST
 
+def sets_named(search, entries):
+    """The long videos that a search like "boiler room" is the name of, if there are several. Empty for one song or set."""
+    sets = [entry for entry in entries if (entry.get('duration') or 0) > LONGEST and plain(search) and plain(search) in plain(entry.get('title'))]
+    return sets if len(sets) >= SETS_MIN else []
+
 def take_turns(rows):
     """The first of each row, then the second of each, and so on, without repeats."""
     entries = {}
@@ -395,7 +402,7 @@ async def announce(interaction, embed):
 def radio_line(radio):
     """Which radio is on, and its mood."""
     vibe = VIBES.get(radio.recipe.get('vibe'))
-    name = tidy(radio.name.removeprefix('📻 '))
+    name = radio_name(radio)
     return (f"{icon('radio')} **Radio:** {'songs like ' if 'song' in radio.recipe else ''}{escape(name)}"
             + (f"  •  {vibe[2]} {vibe[0]}" if vibe else ''))
 
@@ -1796,7 +1803,7 @@ class Music(commands.Cog):
         player.radio = radio
         if 'person' not in found.recipe:
             self.taste(interaction.guild.id).started(found.name, f"https://www.youtube.com/watch?v={song}" if song else
-                                                     found.recipe.get('genre') or ' and '.join(found.recipe['artists']))
+                                                     found.recipe.get('genre') or ' and '.join(found.recipe.get('artists') or [found.name]))
         for liked in [found.seed] if song else [{'channel': artist} for artist in found.recipe.get('artists', [])]:
             self.people.feel(interaction.user.id, liked, MORE)
         await self.queue_songs(interaction, songs, kind='radio', title=found.title, name=radio.name,
@@ -1827,6 +1834,14 @@ class Music(commands.Cog):
                 seeds = [entry['id'] for own in artists.values() for entry in own if playable(entry)]
                 return SimpleNamespace(recipe={'artists': list(artists), 'seeds': seeds}, name=name, title="Artist radio", songs=songs,
                                        description=f"**{discord.utils.escape_markdown(name)}** and similar artists")
+            if sets := sets_named(search, entries):
+                # "boiler room" is many sets by different people, so not just what goes with the first one
+                name = re.search(re.escape(search), sets[0]['title'], re.IGNORECASE)
+                name, seeds = name[0] if name else search, [entry['id'] for entry in sets]
+                recipe = {'topic': name, 'seeds': seeds}
+                if len(songs := await self.topic_songs(seeds)) >= BATCH:
+                    return SimpleNamespace(recipe=recipe, name=name, title=f"{name} radio", songs=songs,
+                                           description=f"Songs like the ones in **{discord.utils.escape_markdown(name)}** sets")
             video_id = entries[0]['id']
 
         data = await song_mix(video_id)
@@ -1870,6 +1885,11 @@ class Music(commands.Cog):
         seeds = [entry['id'] for entry in data.get('entries') or []
                  if (entry.get('duration') or 0) >= GENRE_MIX_SECONDS]
         return playlist_songs(genre_mix(await self.mixes(random.sample(seeds, min(GENRE_SEEDS, len(seeds))))))[0]
+
+    async def topic_songs(self, seeds):
+        """Songs that go with several sets, different ones each time."""
+        mixes = await self.mixes(random.sample(seeds, min(GENRE_SEEDS, len(seeds))))
+        return playlist_songs(entry for entry in take_turns(mixes) if playable(entry))[0]
 
     async def find_artists(self, search):
         """The artists and their songs in "Slightly Stoopid and Stick Figure". Empty if it doesn't name several."""
@@ -1946,7 +1966,20 @@ class Music(commands.Cog):
         await self.steered(interaction, f"Mood: {name.lower()}", None, self.retune(player, songs, fresh=True), f"set the mood to {name.lower()}")
 
     async def more_songs(self, radio):
-        """New songs for a radio, from the ones people listened to and what it's about."""
+        """New songs for a radio: what it's about, taking turns with what people added to it."""
+        added = [] if radio.recipe.get('vibe') else radio.recipe.get('added', [])
+        own, *others = await asyncio.gather(self.recipe_songs(radio), *(
+            self.recipe_songs(SimpleNamespace(recipe=more['recipe'], good=[], name=more['name'])) for more in added), return_exceptions=True)
+        rows = [[dict(song, via=more['name'], new=True) for song in songs]
+                for more, songs in zip(added, others, strict=True) if not isinstance(songs, BaseException)]
+        if isinstance(own, BaseException):
+            if not any(rows):
+                raise own
+            own = []
+        return take_turns([own, *rows])
+
+    async def recipe_songs(self, radio):
+        """New songs from the ones people listened to and what the radio is about."""
         recipe = radio.recipe
         if recipe.get('vibe'):
             if 'person' in recipe:
@@ -1957,6 +1990,8 @@ class Music(commands.Cog):
         if 'person' in recipe:
             await self.people.load([recipe['person']])
             return await self.songs_for(recipe['person'], radio.good)
+        if 'topic' in recipe and 'song' not in recipe:
+            return await self.topic_songs(recipe['seeds'])
         # One of the first songs too, so it doesn't drift off
         seeds = {*random.sample(radio.good, min(2, len(radio.good))), *random.sample(recipe['seeds'], min(1, len(recipe['seeds'])))}
         searches = asyncio.gather(*(extract_info(f"ytsearch25:{artist} songs", download=False, process=False)
@@ -2085,10 +2120,19 @@ class Music(commands.Cog):
             if not song:
                 self.people.feel(interaction.user.id, {'channel': artist}, MORE)
             radio.bias = {other: way for other, way in radio.bias.items() if plain(other) != plain(artist)} | {artist: 1}
-        if not song:  # mixed in with what the radio already had, not in place of it
-            new = {other['id'] for other in songs}
-            songs = take_turns([songs, [other for other in [*player.from_radio(), *radio.pool] if other['id'] not in new]])
-        await self.steered(interaction, f"More {name}", None, self.retune(player, songs[:BATCH * 4]))
+        if song:
+            return await self.steered(interaction, f"More {name}", None, self.retune(player, songs[:BATCH * 4]))
+        name = shorten(tidy(name), 60)
+        about_it = radio_name(radio)
+        radio.mix_in(name, found.recipe)
+        songs = [dict(other, via=name) for other in songs]
+        # Mixed in with what the radio already had, not in place of it: two of these for each of those
+        new = {other['id'] for other in songs}
+        old = [other for other in [*player.from_radio(), *radio.pool] if other['id'] not in new]
+        swapped = self.retune(player, take_turns([songs[::2], songs[1::2], old])[:BATCH * 6])
+        coming = [song_name(other, 50) for other in player.from_radio() if other['id'] in new][:3]
+        await self.steered(interaction, f"More {name}", '\n'.join(escape(title) for title in coming), swapped,
+                           f"added {escape(name)} to the radio", f"Mixed in with {escape(about_it)} from now on")
 
     @app_commands.command(name="less", description="Skips this song and what's like it, or plays less of an artist")
     @app_commands.describe(what="An artist, \"no more\" and an artist for none at all, or \"this\" for the one that's playing")
@@ -2104,6 +2148,19 @@ class Music(commands.Cog):
             return await self.less_like_this(interaction, player, THIS_ARTIST.fullmatch(what))
         none = NONE_OF.match(what)
         what = NONE_OF.sub('', what, count=1) if none else what
+        # Something people added comes off again
+        added = {plain(more['name']): more for more in radio.recipe.get('added', [])}
+        if mine := difflib.get_close_matches(plain(what), added, 1, 0.8):
+            more = added[mine[0]]
+            radio.leave_out(more['name'])
+            if not more['recipe'].get('artists'):  # an artist is also wanted less, below
+                await interaction.response.defer(ephemeral=True)
+                waiting = [song for song in player.from_radio() if song.get('via') == more['name']]
+                self.drop(player, waiting)
+                self.changed(player)
+                self.keep_radio_going(player)
+                name = escape(more['name'])
+                return await self.steered(interaction, f"No more {more['name']}", None, 0, f"took {name} off the radio", f"Back to {escape(radio_name(radio))}")
         # Voice control writes names as they sound
         known = {plain(artist_of(song)): artist_of(song) for song in [
             *radio.past, *radio.pool, *([player.current.data] if player.current else [])]}
@@ -2160,12 +2217,12 @@ class Music(commands.Cog):
             log.info(f"Could not find songs like one: {e!r}")
             return []
 
-    async def steered(self, interaction, title, text, swapped, did=None):
+    async def steered(self, interaction, title, text, swapped, did=None, note=None):
         """Say what changed on the radio. A button's goes on the player card."""
         news = f"{swapped} new song{'s' if swapped != 1 else ''} up next" if swapped else None
         if getattr(interaction, 'by_button', False):
             interaction.detail = news
-        await announce(interaction, card('radio', who(interaction, escape(title), did or f"asked for {escape(title[0].lower() + title[1:])}"), text, meta(news)))
+        await announce(interaction, card('radio', who(interaction, escape(title), did or f"asked for {escape(title[0].lower() + title[1:])}"), text, meta(news, note)))
         with contextlib.suppress(discord.HTTPException):
             await interaction.delete_original_response()
 

@@ -186,9 +186,9 @@ async def test_more_of_an_artist(on):
         return types.SimpleNamespace(recipe={'artists': ['KBong'], 'seeds': ['k0']}, name='KBong', songs=[tune(f'k{i}', 'KBong') for i in range(6)])
 
     on.music.find_radio = find_radio
-    assert 'more KBong' in await say(on, "Don'Ju, play more KBong")
+    assert 'added KBong to the radio' in await say(on, "Don'Ju, play more KBong")
     await settle()
-    assert on.queue() == ['k0', 's1', 'k1', 'u2', 's3']  # mixed in
+    assert on.queue() == ['k0', 'k1', 's1', 'u2', 's3']  # mixed in
 
 def test_like_whom():
     assert music.like_whom('chill reggae like Stick Figure') == 'Stick Figure' and music.like_whom('songs like Badfish') == 'Badfish'
@@ -358,7 +358,7 @@ async def test_more_of_a_genre_is_mixed_in_even_if_it_was_found_before(on):
     on.music.find_radio = find_radio
     await say(on, "Don'Ju, play more dub")
     await settle()
-    assert on.queue()[0] == late[0]['id'] and len({*on.queue()} & {*ids(late), 'd1', 'd2'}) == 3
+    assert on.queue()[0] == late[0]['id'] and len({*on.queue()} & {*ids(late), 'd1', 'd2'}) == 4
 
 def mix_of(monkeypatch, *songs):
     async def song_mix(video_id):
@@ -797,3 +797,55 @@ async def test_a_vibe_while_the_queue_repeats_replaces_the_songs(on, monkeypatch
     for vibe in ('chill', 'upbeat', 'old'):
         await on.music.set_vibe(playercard.Press(press_of(on)[0]), vibe)
     assert len(on.queue()) == BATCH
+
+def many_sets(search, count=6):
+    return [{'id': f'set{i}', 'title': f'DJ {i} | Boiler Room: City', 'channel': 'Boiler Room', 'duration': 3600} for i in range(count)]
+
+async def test_a_kind_of_set_is_not_just_the_first_one(on, monkeypatch):
+    asked = []
+
+    async def extract_info(what, **kwargs):
+        return {'entries': many_sets(what)}
+
+    async def song_mix(video_id):
+        asked.append(video_id)
+        return {'entries': [tune(f'{video_id}-{i}', f'{video_id}{i}') for i in range(5)]}
+
+    monkeypatch.setattr(music, 'extract_info', extract_info)
+    monkeypatch.setattr(music, 'song_mix', song_mix)
+    found = await on.music.find_radio('boiler room')
+    assert found.name == 'Boiler Room' and len(set(asked)) == music.GENRE_SEEDS and 'song' not in found.recipe
+    assert len({song['id'].split('-')[0] for song in found.songs[:4]}) == 4  # one of each in turn
+    assert radiomenu.search_of(Radio(found.recipe, found.name)) == 'Boiler Room'
+    assert not music.sets_named('DJ 1 Boiler Room', many_sets('')) and not music.sets_named('boiler room', many_sets('', 2))
+
+async def test_what_people_add_stays_on_the_radio(on, monkeypatch):
+    async def find_radio(what):
+        return types.SimpleNamespace(recipe={'topic': 'Boiler Room', 'seeds': ['s1']}, name='Boiler Room', songs=[tune(f'b{i}', f'DJ {i}') for i in range(20)])
+
+    async def genre_songs(genre):
+        return [tune(f'g{i}', f'G{i}') for i in range(6)]
+
+    async def topic_songs(seeds):
+        return [tune(f'n{i}', f'N{i}') for i in range(6)]
+
+    on.music.find_radio, on.music.genre_songs, on.music.topic_songs = find_radio, genre_songs, topic_songs
+    radio = on.player.radio
+    radio.recipe, radio.name = {'genre': 'Reggae'}, '📻 Reggae'
+    text = await say(on, "Don'Ju, add more boiler room to this radio")
+    assert 'added Boiler Room to the radio' in text and 'Mixed in with Reggae from now on' in text
+    assert sum(name.startswith('b') for name in on.queue()) == 4 and 'Reggae + Boiler Room' in music.radio_line(radio)
+    assert [song['id'] for song in (await on.music.more_songs(radio))[:4]] == ['g0', 'n0', 'g1', 'n1']  # also when it looks for more
+    radio = on.player.radio = Radio.from_dict(radio.to_dict())
+    on.music.keep_radio_going = lambda player: None
+    assert 'took Boiler Room off the radio' in await say(on, "Don'Ju, less boiler room")
+    assert not any(name.startswith('b') for name in [*on.queue(), *ids(radio.pool)]) and radio.recipe == {'genre': 'Reggae', 'added': []}
+
+def test_adding_what_it_plays_already_changes_nothing():
+    for recipe in ({'genre': 'Reggae'}, {'artists': ['KBong', 'Lit'], 'seeds': []}):
+        radio = Radio(recipe, 'r')
+        radio.mix_in('x', {'artists': ['kbong']} if 'artists' in recipe else {'genre': 'Reggae'})
+        assert radio.recipe == recipe
+    for name in 'abcda':
+        radio.mix_in(name, {'genre': name})
+    assert [more['name'] for more in radio.recipe['added']] == ['c', 'd', 'a']
